@@ -81,6 +81,21 @@ WEBUI_RANGE_BYTES=100663296
 # 期望抽出的文件数（5.5.6 实测 895），用于校验完整性
 WEBUI_EXPECT_FILES=895
 
+# ---------------------------------------------------------------- GUI 函数库
+#
+# 桌面 GUI（noVNC 远程）相关函数放在 gui.sh，这里统一加载。
+# GUI_LIB_ONLY=1 让 gui.sh 只定义函数、不执行命令分支
+# （否则 source 进来会直接跑 case "$1"）。
+GUI_LIB_ONLY=1
+if [ -n "${BASH_SOURCE[0]:-}" ]; then
+    _gui_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+else
+    _gui_lib_dir="/usr/local/apps/@appcenter/${APP_ID}/cmd/lib"
+fi
+if [ -f "$_gui_lib_dir/gui.sh" ]; then
+    . "$_gui_lib_dir/gui.sh"
+fi
+
 # ---------------------------------------------------------------- 日志输出
 #
 # fnOS 会收集 TRIM_TEMP_LOGFILE，日志同时写终端与文件。
@@ -104,6 +119,9 @@ ok()   { _m="OK $*"; printf "${C_GRN}%s${C_RST}\n" "$_m"; _log_file_write "$_m";
 warn() { _m="!! $*"; printf "${C_YEL}%s${C_RST}\n" "$_m" >&2; _log_file_write "$_m"; }
 err()  { _m="XX $*"; printf "${C_RED}%s${C_RST}\n" "$_m" >&2; _log_file_write "$_m"; }
 die()  { err "$*"; exit 1; }
+
+# 普通信息行（不带前缀），供函数库里的细节记录使用
+log() { _m="$*"; printf '%s\n' "$_m"; _log_file_write "$_m"; }
 
 step() { _m="==> $*"; printf "\n${C_BLU}%s${C_RST}\n" "$_m"; _log_file_write "$_m"; }
 hint() { printf "${C_DIM}    %s${C_RST}\n" "$*"; _log_file_write "    $*"; }

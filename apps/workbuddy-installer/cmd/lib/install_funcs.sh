@@ -337,16 +337,25 @@ _ensure_auth_files() {
 
 # 写入 fnOS 桌面入口配置
 #
-# 关键点：网关开启了密码认证，iframe 请求若不带凭证会返回空白页/黑屏。
-# 因此 url 必须带上 ?password=<网关密码>。
+# 关键点：
+#   1) 网关开了密码认证时，iframe 请求若不带凭证会返回空白页/黑屏，
+#      因此 url 必须带上 ?password=<网关密码>。
+#   2) allUsers 必须为 **true**：为 false 时图标只对「安装时那个用户」的桌面可见，
+#      换个账号登录飞牛就找不到图标了（marvis 的桌面入口就是 true）。
+#   3) 桌面 GUI（noVNC）模式启用时，额外写一个「WorkBuddy 桌面」入口指向 6080。
 #
 # 路径说明（fnOS 实测）：
 #   fpk 内是 app/ui/config，但 fnOS 应用中心解包 app.tgz 后，
 #   ui/ 与 config/ **直接落在应用注册目录顶层**，即：
 #     /usr/local/apps/@appcenter/<appid>/ui/config
 #   不是一个 app/ui/ 子目录。各版本结构可能有差异，故依次探测。
+#
+# 调用时机：必须在**安装完成后**（install_callback）——
+#   install_init 阶段 /usr/local/apps/@appcenter/<appid>/ 还不存在，写不进去。
 _write_desktop_entry() {
     _datadir="$1"
+    # $2 = 是否写 GUI 入口（GUI 部署成功时为 1）
+    _with_gui="${2:-0}"
 
     # 无密码模式（默认）：url 不带参数，打开即用
     if [ "$(cat "$_datadir/AUTH_MODE" 2>/dev/null || echo none)" != "password" ]; then
@@ -386,11 +395,30 @@ $_datadir/ui/config
         return 1
     fi
 
+    # GUI 入口的 url：noVNC 页面（autoconnect 必须写 true，写 1 无效）
+    if [ "$_with_gui" = "1" ]; then
+        _gui_entry="
+        \"${APP_ID}.desktop\": {
+            \"allUsers\": true,
+            \"control\": {
+                \"accessPerm\": \"readonly\"
+            },
+            \"icon\": \"images/icon_{0}.png\",
+            \"port\": \"6080\",
+            \"protocol\": \"http\",
+            \"title\": \"WorkBuddy 桌面\",
+            \"type\": \"iframe\",
+            \"url\": \"/vnc.html?autoconnect=true&resize=scale\"
+        },"
+    else
+        _gui_entry=""
+    fi
+
     cat >"$_target" <<EOC
 {
     ".url": {
         "${APP_ID}.main": {
-            "allUsers": false,
+            "allUsers": true,
             "control": {
                 "accessPerm": "readonly"
             },
@@ -400,11 +428,12 @@ $_datadir/ui/config
             "title": "WorkBuddy",
             "type": "iframe",
             "url": "/${_pw:+?password=${_pw}}"
-        }
+        },${_gui_entry}
     }
 }
 EOC
     log "已写入桌面入口配置：$_target"
     log "url 含网关密码，已带 control.accessPerm"
+    [ "$_with_gui" = "1" ] && log "已包含「WorkBuddy 桌面」入口（noVNC :6080）"
     return 0
 }

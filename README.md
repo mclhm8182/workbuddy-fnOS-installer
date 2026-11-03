@@ -24,17 +24,31 @@ sha256sum fnwb.workbuddy_1.2.6_x86.fpk
 
 应用详情显示 `v1.2`，应用内显示完整版本 `v1.2.6`。各版本更新说明见 [GitHub Releases](https://github.com/mclhm8182/workbuddy-fnOS-installer/releases/latest) 附带的说明。
 
-## 1.2.6 更新了什么
+## 1.2.7 更新了什么
 
-WorkBuddy 官方在 5.6.2 上调整了 Linux 包结构，1.2.4 装出来的新版本会连着踩两道坎，本版一并解决：
+把 WorkBuddy **原生桌面端**跑进飞牛了：桌面多一个「WorkBuddy 桌面」图标，点开就是完整桌面客户端（积分、项目、专家技能连接器都有），浏览器里远程操作。同时修好桌面图标不出现、以及桌面端重启后白占 1GB 内存两个老问题。
 
-- **装完打不开**：官方 deb 不再随包提供完整 bundle，CLI 启动即崩溃 → 自动启用官方 headless bundle 开关（旧版本行为不变）。
-- **装完能打开、网页却是占位页**（"Web UI is not built"）：官方自 5.6.0 起不再随包提供网页界面 `cli/dist/web-ui/` → 安装器自动从官方 5.5.6 包中只抽取该目录补齐（只取包头约 96MB，比下满 429MB 少传约 78%）。
-- **升级必然失败**：此前只要安装目录非空就中止 → 现支持直接覆盖升级，并保留登录态与密码设置。
-- 修复应用中心一直转圈（启动改用 `setsid` 脱离启动会话，端口检测增加 `netstat` / `/proc/net/tcp` 回退）。
-- 修正 `build.sh` 中 `curl --retry2` 参数笔误。
+- **新增桌面 GUI 模式**：NAS 没有显示器，但桌面端是 Electron 应用（内嵌 Chromium），必须有图形栈。
+  安装器会部署 `Xtigervnc`（虚拟显示）+ `openbox` + 官方桌面客户端 + `websockify`/`noVNC` 一整套，
+  端口 **6080**。noVNC 与 websockify **随包分发**（约 1.5MB），安装时无需联网。
+- **访问密码**：VNC 启用认证，密码在安装时随机生成，存于 `/vol1/1000/app_workbuddy/gui/vnc_pass.txt`。
+- **低内存机型自动跳过**：内存 <3GB 或依赖缺失时不启用桌面 GUI，仅保留网页版；
+  ARM 机型额外要求 ≥4GB（2GB 的 OEC 会被跳过）。可用 `WORKBUDDY_GUI=1` / `=0` 强制开关。
+- **修复桌面图标不出现**：桌面入口配置原先写在安装**前**（那时注册目录还不存在，必然失败），
+  已挪到安装**完成**后的 `install_callback`；同时 `allUsers` 改为 `true`（原先只对安装者本人可见）。
+  现在桌面会有两个图标：**WorkBuddy**（网页版）与 **WorkBuddy 桌面**（完整桌面端）。
+- **修复桌面端重启后 Electron 子进程残留**：Electron 的子进程不随主进程退出，
+  实测残留两组孤儿、白占 1GB 以上；现改为整组杀。
+- **修复误关窗口后救不回来**：Electron 在 Linux 上关掉最后一个窗口不退出进程，
+  会变成「进程活着、屏幕全黑」。现去掉标题栏的关闭按钮（点不到 X），
+  看门狗也改严了判定（连续 80 秒全黑才重启，启动后 180 秒内不判定）。
+- **修复 noVNC 停在「连接」按钮**：noVNC 1.4 会用 localStorage 缓存挡掉 URL 参数，已随包打补丁修正。
+- **修复桌面端登录一直转圈**：桌面端要调起系统浏览器跳腾讯 SSO，NAS 上没有浏览器。
+  它生成的是服务端会话式链接，在别的设备打开完成授权后 NAS 端会自动登录；
+  新增 `gui.sh login` 子命令打印当前有效链接。
+- 沿用 1.2.6 的 web-ui 自动补齐与升级冲突修复、1.2.5 的 bundle 兼容修复。
 
-本版是 1.2.4 之后的首次发布（1.2.5 未单独发布），更新内容以 [Release 说明](https://github.com/mclhm8182/workbuddy-fnOS-installer/releases/tag/v1.2.6) 为准。
+完整清单见 [Release 说明](https://github.com/mclhm8182/workbuddy-fnOS-installer/releases/tag/v1.2.7)。
 
 ## 快速开始
 

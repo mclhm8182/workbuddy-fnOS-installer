@@ -80,7 +80,8 @@ _is_our_install() {
         _unknown=""
         for _e in $(ls -A "$_d" 2>/dev/null); do
             case "$_e" in
-                home|tmp|opt|usr|etc|lib|bin|sbin|share|var|resources|\
+                home|home-desktop|tmp|opt|usr|etc|lib|bin|sbin|share|var|resources|\
+                gui|vendor|run.log|service.log|service.pid|\
                 AUTH_MODE|ACCESS_PASS|start.sh|login_runner.sh|run.sh|\
                 .installed_version|.installer_version|.gateway_pass) ;;
                 *) _unknown="$_unknown $_e" ;;
@@ -172,7 +173,7 @@ CUR_INSTALLED=$(installed_version || true)
 
 # 安装器（fpk）自身版本：由 build.sh 用 APP_VERSION 注入此字面量。
 # 用于判断“仅升级了安装器、WorkBuddy 本体版本未变”时是否仍需刷新启动脚本。
-INSTALLER_VERSION="1.2.4"
+INSTALLER_VERSION="1.2.7"
 CUR_INSTALLER=$(cat "$APP_DATA/.installer_version" 2>/dev/null | tr -d '[:space:]')
 
 # 标记：跳过本体下载时，是否仍需刷新启动脚本（安装器版本变化时才置 1）
@@ -326,9 +327,18 @@ else
     # —— 这样用户升级后不需要重新扫码登录。
     if [ "${ALLOW_OVERWRITE:-0}" = "1" ]; then
         step "清理旧版本程序本体（保留登录态与密码设置）"
+        # 先停掉旧的桌面 GUI 栈（含看门狗）。
+        # 不停的话，旧看门狗会在我们清理期间不断重启桌面端，
+        # 把刚删掉的目录又写回来 —— 表现为「rm -rf 后目录复活」、安装报 10237。
+        if [ -x "$APP_DATA/gui.sh" ]; then
+            info "停止旧的桌面 GUI 栈"
+            GUI_LIB_ONLY=0 bash "$APP_DATA/gui.sh" stop >/dev/null 2>&1 || true
+            sleep 2
+        fi
         rm -rf "$APP_DATA/opt" "$APP_DATA/usr" "$APP_DATA/etc" \
                "$APP_DATA/lib" "$APP_DATA/bin" "$APP_DATA/sbin" \
-               "$APP_DATA/share" "$APP_DATA/resources" 2>/dev/null || true
+               "$APP_DATA/share" "$APP_DATA/resources" \
+               "$APP_DATA/vendor" "$APP_DATA/gui" 2>/dev/null || true
         # 启动脚本稍后按当前安装器版本重新生成
         rm -f "$APP_DATA/start.sh" "$APP_DATA/run.sh" "$APP_DATA/login_runner.sh" 2>/dev/null || true
         ok "旧程序本体已清理，运行期数据已保留"
@@ -385,6 +395,46 @@ else
         || die "无法生成启动脚本：未能定位 WorkBuddy 程序入口
 请查看 $LOG_FILE 中的日志。"
 
+    # ------------------------------------------------------------ 桌面 GUI（noVNC）
+    #
+    # 把 WorkBuddy **原生桌面客户端**跑起来并用 noVNC 暴露到网页，
+    # 用户在浏览器里就能用完整桌面功能（含积分、项目、专家技能连接器）。
+    #
+    # 与 8090 网关并存：网关跑 CLI（无图形栈），桌面端跑 Electron（有图形栈）。
+    #
+    # 判定见 gui.sh 的 gui_supported()：内存 <3GB 或依赖缺失则跳过，
+    # ARM 小内存机型（OEC 2GB）会自动跳过并给出说明。
+    GUI_ENABLED=0
+    if gui_supported; then
+        step "部署桌面 GUI 模式（noVNC 远程）"
+        mkdir -p "$APP_DATA/vendor" 2>/dev/null || true
+        # 覆盖式更新资产（升级时也要刷新到新版 noVNC）
+        rm -rf "$APP_DATA/vendor/noVNC" "$APP_DATA/vendor/websockify" 2>/dev/null || true
+        if [ -d "$CMD_DIR/vendor/noVNC" ] && [ -d "$CMD_DIR/vendor/websockify" ]; then
+            cp -a "$CMD_DIR/vendor/noVNC" "$APP_DATA/vendor/" 2>/dev/null || true
+            cp -a "$CMD_DIR/vendor/websockify" "$APP_DATA/vendor/" 2>/dev/null || true
+        fi
+        if [ -d "$APP_DATA/vendor/noVNC" ] && [ -d "$APP_DATA/vendor/websockify" ]; then
+            cp -f "$CMD_DIR/lib/gui.sh" "$APP_DATA/gui.sh" 2>/dev/null || true
+            chmod +x "$APP_DATA/gui.sh" 2>/dev/null || true
+            # 打 noVNC 补丁 + 生成访问密码（不启动，启动交给 cmd/main）
+            if GUI_LIB_ONLY=0 bash "$APP_DATA/gui.sh" prepare >/dev/null 2>&1; then
+                GUI_ENABLED=1
+                printf 'enabled\n' >"$APP_DATA/gui/gui.enabled" 2>/dev/null || true
+                ok "桌面 GUI 已部署（访问端口 6080）"
+                log "VNC 密码文件：$APP_DATA/gui/vnc_pass.txt"
+            else
+                warn "桌面 GUI 部署失败，将只提供网页版（8090）"
+            fi
+        else
+            warn "noVNC 资源缺失，桌面 GUI 不可用"
+        fi
+    else
+        step "跳过桌面 GUI 模式"
+        gui_skip_reason | while IFS= read -r _l; do hint "$_l"; done
+        hint "如需强制启用：WORKBUDDY_GUI=1"
+    fi
+
     # ------------------------------------------------------------ 校验
     step "校验安装结果"
     [ -n "$(ls -A "$APP_DATA" 2>/dev/null)" ] || die "解包后目录为空，安装未成功"
@@ -438,13 +488,15 @@ printf '%s\n' "${INSTALLER_VERSION:-unknown}" >"$APP_DATA/.installer_version" 2>
 
 # ---------------------------------------------------------------- 桌面入口
 #
-# 无论本次是全新安装、升级还是"已是最新版本跳过"，都要确保
-# 桌面入口的 url 带着正确的网关密码 —— 这是黑屏的根因所在。
-# 放在此处可覆盖所有分支。
-if [ -f "$APP_DATA/.gateway_pass" ] || [ -f "$APP_DATA/start.sh" ]; then
+# 桌面入口必须在**应用注册目录已存在**时才能写（那是 install_callback 的活）。
+# 这里只在「升级旧版本、注册目录还在」的情况下补写一次；
+# 全新安装时目录还不存在，交给 install_callback。
+if [ -d "$APP_DIR" ] && { [ -f "$APP_DATA/.gateway_pass" ] || [ -f "$APP_DATA/start.sh" ]; }; then
     step "配置桌面入口"
     _ensure_auth_files "$APP_DATA"
-    _write_desktop_entry "$APP_DATA" \
+    _gui_on=0
+    [ -f "$APP_DATA/gui/gui.enabled" ] && _gui_on=1
+    _write_desktop_entry "$APP_DATA" "$_gui_on" \
         || warn "桌面入口配置未更新；若打开是黑屏，请手动把应用设置中的 url 改为 /?password=<密码>"
 fi
 

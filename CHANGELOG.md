@@ -1,5 +1,77 @@
 # Changelog
 
+## 1.2.7 — 2026-11-03
+
+把 WorkBuddy **原生桌面端**跑进飞牛：桌面新增「WorkBuddy 桌面」图标，点开就是完整桌面客户端（含积分、项目、专家技能连接器），浏览器里远程操作。同时修好桌面图标首次安装不出现、以及桌面端重启后白占 1GB 内存两个问题。
+
+### 新增：桌面 GUI 模式（noVNC 远程）
+
+- NAS 没有显示器，但 WorkBuddy 桌面端是 Electron 应用（内嵌 Chromium），
+  必须有图形栈才能跑。安装器现在会部署一套完整的桌面 GUI 栈：
+  `Xtigervnc :1`（虚拟显示 + VNC，仅监听本机）→ `openbox`（窗口管理器）
+  → 官方桌面客户端（独立 HOME，与网关登录态互不影响）→ `websockify :6080` + noVNC。
+- 桌面端用**独立 HOME**（`home-desktop/`），登录态与 8090 网关不互相影响，
+  需各自扫码登录一次。
+- noVNC 与 websockify **随包分发**（`cmd/vendor/`，共约 1.5MB），
+  安装时无需联网下载、不受网络环境影响。许可证与版权声明一并保留，
+  详见 `cmd/vendor/THIRD_PARTY_NOTICES.md`（noVNC: MPL-2.0、websockify: LGPL-3.0）。
+- **访问密码**：VNC 启用 VncAuth 认证，密码在安装时随机生成，
+  存放于 `$APP_DATA/gui/vnc_pass.txt`（权限 600）。
+- **能力判定**：内存 <3GB、或缺少 Xtigervnc/openbox 的机型自动跳过桌面 GUI，
+  仅保留网页版，并在安装日志里说明原因；ARM 机型额外要求 ≥4GB。
+  可用 `WORKBUDDY_GUI=1` / `=0` 强制开启或关闭。
+
+### 修复：桌面图标不出现 / 只对安装者可见
+
+- **根因一**：桌面入口配置写在 `/usr/local/apps/@appcenter/<appid>/ui/config`，
+  而该目录是 fnOS 解包 `app.tgz` **之后**才有的 —— `install_init`（安装前）跑的时候
+  它还不存在，那次写入必然失败（日志里的「未找到桌面入口配置目录，跳过」）。
+  现已挪到 **`install_callback`**（安装完成后）执行。
+- **根因二**：入口配置里 `allUsers` 为 `false`，图标只对安装时那个用户的桌面可见，
+  换个账号登录飞牛就找不到。已改为 `true`。
+- 现在桌面上会有两个图标：**WorkBuddy**（网页版，8090）与
+  **WorkBuddy 桌面**（完整桌面端，6080）。
+
+### 修复：桌面端重启后 Electron 子进程残留
+
+- Electron 的子进程（zygote / renderer / gpu / daemon / 插件宿主）**不会因主进程
+  被杀而退出**，会被 reparent 给 init 继续占内存。实测重启几次后残留两组孤儿、
+  白占 1GB 以上（16GB 机器 used 冲到 9.5GB）。
+- 现在桌面端用 `setsid` 独立成进程组，停止时按**进程组整组杀**，
+  并按路径兜底清扫（主进程是相对路径 `./workbuddy`、子进程是绝对路径，两种都匹配；
+  不会误杀网关的 `cli/bin/codebuddy`）。
+
+### 修复：桌面端被误关窗口后救不回来
+
+- Electron 在 Linux 上关闭最后一个窗口**不会退出进程**，于是变成
+  「进程活着、屏幕全黑」——noVNC 里只剩黑屏，刷新也没用，用户的 agent 任务同时被打断。
+- 三处修复：
+  1. **openbox 去掉标题栏的关闭按钮**（`<decor>` 只保留 menu + maximize），从根上点不到 X；
+  2. 看门狗只对「进程真的死了」立即重启；「画面黑」改为**连续 3 次（约 60 秒）**才判定
+     （此前每 20 秒判一次，会把「用户切 workspace / 窗口最小化 / 画面重绘」误判成被误关，
+     实测误杀 10 次）；
+  3. 启动宽限期 120 秒（Electron 冷启动要 30–60 秒，那期间屏幕本来就是黑的）。
+
+### 修复：noVNC 打开后停在「连接」按钮
+
+- noVNC 1.4 的 `getConfigVar` 优先级是 **localStorage 缓存 > URL 参数**，
+  首次访问缓存下来的 `autoconnect=false` 会让后续的 `?autoconnect=1` 永远失效。
+  现随包打了一处补丁（`WB_NO_VNC_URL_PARAM_PATCH`），让 URL 参数优先。
+
+### 修复：桌面端登录一直转圈
+
+- 桌面端登录要调起系统浏览器跳腾讯 SSO，NAS 上没有浏览器 → 静默失败 → 一直等待。
+  它生成的是**服务端会话式**链接（带 `loginSessionId`），
+  在别的设备打开完成授权后，NAS 端轮询到结果即自动登录。
+  新增 `gui.sh login` 子命令：打印当前有效的登录链接。
+
+### 其它
+
+- `cmd/main` 的 start/stop 纳入 GUI 栈：启动时后台拉起（不等待，避免应用中心转圈），
+  停止时整组清理；`cmd/uninstall_init` 也会在卸载前清干净 Electron 进程树。
+- 沿用 1.2.6 的 web-ui 补齐、目录冲突修复、函数提取，以及 1.2.5 的
+  bundle 兼容修复、`setsid` 启动修正与 `build.sh` 的 `curl --retry 2` 笔误修正。
+
 ## 1.2.6 — 2026-11-03
 
 修复 WorkBuddy 5.6.x 装好后**网页端只有一段 API 文档占位页**、点不动的问题。

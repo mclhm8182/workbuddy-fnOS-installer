@@ -2,9 +2,29 @@
 # cmd/uninstall_init — fnOS 生命周期钩子
 # SPDX-License-Identifier: MIT
 #
-# 由 fnOS 应用中心在对应时机调用。
-# 本脚本无需实现额外逻辑，退出 0 表示成功。
+# 由 fnOS 应用中心在**卸载前**调用。
 #
-# 如需在特定时机做事（例如清理旧版本、迁移数据），在此添加。
+# 这里要把桌面 GUI 停干净：它带一整棵 Electron 进程树
+# （zygote / renderer / gpu / daemon / 插件宿主），
+# 只杀主进程它们不会退出，会变成孤儿继续占内存。
+#
+# 注意：这里**不删除** $APP_DATA —— fnOS 卸载默认保留程序数据，
+# 重新安装时登录态与设置都还在。
+
+CMD_DIR="$(cd "$(dirname "$0")" && pwd)"
+APP_DATA="${WORKBUDDY_APP_DIR:-/vol1/1000/app_workbuddy}"
+
+if [ -x "$APP_DATA/gui.sh" ]; then
+    setsid nohup /bin/bash "$APP_DATA/gui.sh" stop >/dev/null 2>&1 </dev/null &
+    sleep 2
+fi
+
+# 兜底：扫掉所有属于本安装目录的 Electron 进程
+if [ -d "$APP_DATA/opt/WorkBuddy" ]; then
+    for p in $(pgrep -f "$APP_DATA/opt/WorkBuddy/workbuddy" 2>/dev/null) \
+             $(pgrep -f "workbuddy --no-sandbox" 2>/dev/null); do
+        kill -KILL "$p" 2>/dev/null || true
+    done
+fi
 
 exit 0

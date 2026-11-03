@@ -24,17 +24,21 @@ sha256sum fnwb.workbuddy_1.2.6_x86.fpk
 
 The App Center shows `v1.2`; inside the app the full version `v1.2.6` is displayed. Release notes for each version are in the [GitHub Releases](https://github.com/mclhm8182/workbuddy-fnOS-installer/releases/latest) description.
 
-## What's new in 1.2.6
+## What's new in 1.2.7
 
-WorkBuddy restructured its Linux package in 5.6.2, so a 1.2.4 install ran into two separate walls. This release fixes both:
+WorkBuddy's **native desktop client** now runs on fnOS: the desktop gets a second icon, "WorkBuddy 桌面", opening the full desktop app (credits, projects, expert-skill connectors included) in your browser. Two long-standing problems are fixed as well.
 
-- **Installs but won't run**: the official deb no longer ships the full bundle, so the CLI crashes on startup → the installer now enables the official headless bundle switch (older WorkBuddy versions behave exactly as before).
-- **Opens fine, but the web UI is just a placeholder** ("Web UI is not built"): since 5.6.0 the official package no longer ships the web interface `cli/dist/web-ui/` → the installer now extracts just that directory from the official 5.5.6 package (fetching only the first ~96 MB of it, about 78 % less traffic than the full 429 MB).
-- **Every upgrade used to fail**: the installer aborted whenever the install directory was non-empty → it now upgrades in place and preserves your login state and password settings.
-- Fixes the app center spinning forever (the service is started with `setsid` to survive fnOS's start session, and port detection falls back to `netstat` / `/proc/net/tcp`).
-- Fixes the `curl --retry2` typo in `build.sh`.
+- **New desktop GUI mode**: a NAS has no display, but the desktop client is an Electron app (Chromium inside) and needs a graphics stack. The installer now deploys the whole stack — `Xtigervnc` (virtual display) + `openbox` + the official desktop client + `websockify`/`noVNC` — on port **6080**. noVNC and websockify **ship with the package** (~1.5 MB), so nothing is downloaded at install time.
+- **Access password**: VNC authentication is enabled; the password is generated at install time and stored in `/vol1/1000/app_workbuddy/gui/vnc_pass.txt`.
+- **Skipped on low-memory machines**: with less than 3 GB of RAM (or missing dependencies) the desktop GUI is not enabled and only the web version is provided; ARM machines additionally require ≥4 GB (a 2 GB OEC is skipped). Force it with `WORKBUDDY_GUI=1` / `=0`.
+- **Fixes the missing desktop icon**: the desktop entry used to be written *before* installation (when the registration directory did not exist yet, so it always failed) — it now happens in `install_callback` after installation; `allUsers` is also `true` now (it was only visible to the installing user). The desktop shows two icons: **WorkBuddy** (web version) and **WorkBuddy 桌面** (full desktop client).
+- **Fixes Electron child processes surviving a restart**: they don't die with the main process, and two orphan groups were measured holding over 1 GB of RAM; the whole process group is now terminated.
+- **Fixes a closed window being unrecoverable**: on Linux, closing the last Electron window does not exit the process, leaving "process alive, screen black". The title bar's close button is now removed (so you cannot click it), and the watchdog only restarts after 80 continuous seconds of a black screen, ignoring the first 180 s after startup.
+- **Fixes noVNC sticking on the "Connect" button**: noVNC 1.4 caches `autoconnect=false` in localStorage and then ignores the URL parameter; a bundled patch fixes this.
+- **Fixes the desktop client spinning on "登录..."**: it wants to open a system browser for Tencent SSO, which does not exist on a NAS. The link it generates is server-side session based, so opening it on any other device completes the login; the new `gui.sh login` subcommand prints the current valid link.
+- Also carries over 1.2.6's automatic web-UI backfill and upgrade-conflict fixes, and 1.2.5's bundle compatibility fix.
 
-This is the first release since 1.2.4 (1.2.5 was never published separately); see the [release notes](https://github.com/mclhm8182/workbuddy-fnOS-installer/releases/tag/v1.2.6) for the full list.
+See the [release notes](https://github.com/mclhm8182/workbuddy-fnOS-installer/releases/tag/v1.2.7) for the full list.
 
 ## Quick start
 
