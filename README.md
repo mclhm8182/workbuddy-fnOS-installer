@@ -31,7 +31,9 @@ sha256sum fnwb.workbuddy_1.2.6_x86.fpk
 - **新增桌面 GUI 模式**：NAS 没有显示器，但桌面端是 Electron 应用（内嵌 Chromium），必须有图形栈。
   安装器会部署 `Xtigervnc`（虚拟显示）+ `openbox` + 官方桌面客户端 + `websockify`/`noVNC` 一整套，
   端口 **6080**。noVNC 与 websockify **随包分发**（约 1.5MB），安装时无需联网。
-- **访问密码**：VNC 启用认证，密码在安装时随机生成，存于 `/vol1/1000/app_workbuddy/gui/vnc_pass.txt`。
+- **访问密码**：默认与 8090 网关一致**不设密码**（局域网内双击桌面图标即可进入，不必手输）。
+  需要更严格的防护时，把 `gui.sh` 里的 `VNC_AUTH` 改成 `password` 后 `restart`；
+  这时桌面图标会自动带上密码，双击仍然直接进。
 - **低内存机型自动跳过**：内存 <3GB 或依赖缺失时不启用桌面 GUI，仅保留网页版；
   ARM 机型额外要求 ≥4GB（2GB 的 OEC 会被跳过）。可用 `WORKBUDDY_GUI=1` / `=0` 强制开关。
 - **修复桌面图标不出现**：桌面入口配置原先写在安装**前**（那时注册目录还不存在，必然失败），

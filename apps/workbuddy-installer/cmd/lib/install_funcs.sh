@@ -395,8 +395,16 @@ $_datadir/ui/config
         return 1
     fi
 
-    # GUI 入口的 url：noVNC 页面（autoconnect 必须写 true，写 1 无效）
+    # GUI 入口的 url：noVNC 页面（autoconnect 必须写 true，写 1 无效）。
+    # 若 VNC 开了密码，这里会带上密码 —— 用户双击桌面图标即可进入，不必手输。
     if [ "$_with_gui" = "1" ]; then
+        _gui_url="/vnc.html?autoconnect=true&resize=scale"
+        if command -v gui_desktop_url >/dev/null 2>&1; then
+            _gui_url=$(gui_desktop_url)
+        else
+            _gpw=$(cat "$_datadir/gui/vnc_pass.txt" 2>/dev/null || echo "")
+            [ -n "$_gpw" ] && _gui_url="${_gui_url}&password=${_gpw}"
+        fi
         _gui_entry="
         \"${APP_ID}.desktop\": {
             \"allUsers\": true,
@@ -408,7 +416,7 @@ $_datadir/ui/config
             \"protocol\": \"http\",
             \"title\": \"WorkBuddy 桌面\",
             \"type\": \"iframe\",
-            \"url\": \"/vnc.html?autoconnect=true&resize=scale\"
+            \"url\": \"${_gui_url}\"
         },"
     else
         _gui_entry=""

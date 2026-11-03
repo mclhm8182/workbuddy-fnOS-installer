@@ -15,8 +15,10 @@
 - noVNC 与 websockify **随包分发**（`cmd/vendor/`，共约 1.5MB），
   安装时无需联网下载、不受网络环境影响。许可证与版权声明一并保留，
   详见 `cmd/vendor/THIRD_PARTY_NOTICES.md`（noVNC: MPL-2.0、websockify: LGPL-3.0）。
-- **访问密码**：VNC 启用 VncAuth 认证，密码在安装时随机生成，
-  存放于 `$APP_DATA/gui/vnc_pass.txt`（权限 600）。
+- **访问密码**：默认与 8090 网关一致**不设密码**（局域网内双击桌面图标即可进入，不必手输）。
+  改成 `gui.sh` 里的 `VNC_AUTH=password` 后 restart 即启用 VNC 认证
+  （密码随机生成、存 `$APP_DATA/gui/vnc_pass.txt`、权限 600），
+  此时飞牛桌面入口的 url 会自动带上密码，双击仍然直接进。
 - **能力判定**：内存 <3GB、或缺少 Xtigervnc/openbox 的机型自动跳过桌面 GUI，
   仅保留网页版，并在安装日志里说明原因；ARM 机型额外要求 ≥4GB。
   可用 `WORKBUDDY_GUI=1` / `=0` 强制开启或关闭。

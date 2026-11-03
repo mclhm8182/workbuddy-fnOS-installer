@@ -36,9 +36,17 @@ HTTP_PORT=6080
 SCREEN="1200x800"
 DEPTH=24
 
-# VNC 认证方式：password（默认，带密码）| none（无密码，仅建议内网试用）
-# 改这里后执行 ./gui.sh restart 生效。
-VNC_AUTH="${WORKBUDDY_VNC_AUTH:-password}"
+# VNC 认证方式：none（默认，与 8090 网关一致）| password（启用 VNC 密码）
+#
+# 为什么默认 none：8090 网关默认就是无密码的（AUTH_MODE=none），
+# 局域网内任何设备都能直接用。桌面 GUI 若单独设密码，反而会造成
+# 「网页版不用输、桌面版要输」的不一致体验。
+# 需要更严格的防护时，把这里改成 password 后 restart。
+# 改这个值不影响网关侧。
+#
+# 改成 password 后，飞牛桌面图标仍会自动带上密码（见 gui_desktop_url），
+# 双击即可进入，不必手输。
+VNC_AUTH="${WORKBUDDY_VNC_AUTH:-none}"
 
 PW_ENC="$RUNDIR/vnc.pass"       # vncpasswd 格式，给 Xtigervnc 用
 PW_TXT="$RUNDIR/vnc_pass.txt"   # 明文，给用户查看 / noVNC URL 用
@@ -145,6 +153,24 @@ port_listening() {
         netstat -lnt 2>/dev/null | grep -q ":${_p}[[:space:]]" && return 0
     fi
     return 1
+}
+
+# 飞牛桌面入口用的 noVNC URL 片段
+#
+# noVNC 1.4 支持用 URL 参数预填密码（配合随包的 WB_NO_VNC_URL_PARAM_PATCH，
+# URL 参数优先于 localStorage 缓存）。所以：
+#   - 无密码模式：直接连，不用管
+#   - 有密码模式：把密码带上 → 用户双击桌面图标即可进入，不必手输
+#
+# 注意：密码会以明文出现在应用注册目录的 ui/config 里（该文件本地可读），
+# 这是为了换取「双击即进」的体验。介意的话保持 VNC_AUTH=none 即可。
+gui_desktop_url() {
+    _u="/vnc.html?autoconnect=true&resize=scale"
+    if [ "$VNC_AUTH" = "password" ]; then
+        _pw=$(vnc_password)
+        [ -n "$_pw" ] && _u="${_u}&password=${_pw}"
+    fi
+    printf '%s' "$_u"
 }
 
 # ---------------------------------------------------------------- 密码
