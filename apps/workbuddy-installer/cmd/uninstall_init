@@ -19,6 +19,11 @@ if [ -x "$APP_DATA/gui.sh" ]; then
     sleep 2
 fi
 
+# CDP 投屏桥（Node 进程）也一并停掉，避免卸载后 6081 仍挂着
+for p in $(pgrep -f "$APP_DATA/vendor/cdp/cdp-bridge.js" 2>/dev/null); do
+    kill -TERM "$p" 2>/dev/null || true
+done
+
 # 兜底：扫掉所有属于本安装目录的 Electron 进程
 if [ -d "$APP_DATA/opt/WorkBuddy" ]; then
     for p in $(pgrep -f "$APP_DATA/opt/WorkBuddy/workbuddy" 2>/dev/null) \

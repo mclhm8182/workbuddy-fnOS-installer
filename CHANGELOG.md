@@ -1,10 +1,60 @@
 # Changelog
 
-## 1.2.7 — 2026-11-03
+## 1.2.7 — 2026-11-03（本地开发中，尚未发布）
 
-把 WorkBuddy **原生桌面端**跑进飞牛：桌面新增「WorkBuddy 桌面」图标，点开就是完整桌面客户端（含积分、项目、专家技能连接器），浏览器里远程操作。同时修好桌面图标首次安装不出现、以及桌面端重启后白占 1GB 内存两个问题。
+把 WorkBuddy **原生桌面端**跑进飞牛：桌面新增「WorkBuddy 桌面」图标，点开就是完整桌面客户端（含积分、项目、专家技能连接器）。此后追加 **CDP 投屏**作为默认桌面入口 —— 界面直接嵌进飞牛的 iframe，像原生 App 一样自适应手机；原 noVNC 保留为「VNC 兼容」入口。
 
-### 新增：桌面 GUI 模式（noVNC 远程）
+### 新增：CDP 投屏（默认桌面入口，端口 6081）
+
+- **为什么不能像 marvis 那样直接把 WB 的 UI 嵌进飞牛**：WB 桌面端是 Electron 应用，
+  renderer 依赖 Node / PTY / 本地 daemon，不是纯 Web UI，无法直接 iframe。
+  CDP 方案绕开这个限制：Electron 仍在本机完整运行，只把**渲染出来的画面**
+  和**输入事件**通过 Chrome DevTools Protocol 接到网页上。
+- Electron 启动时带 `--remote-debugging-port`（只监听 127.0.0.1）；
+  `cmd/vendor/cdp/cdp-bridge.js` 用 `Page.startScreencast` 取 JPEG 帧，
+  经 WebSocket 广播给浏览器，并把点击 / 滚轮 / 按键 / 输入法文本转成
+  `Input.dispatchMouseEvent` / `dispatchKeyEvent` / `insertText` 回传。
+  中文输入走 `insertText`，不受键盘布局影响。
+- 前端 `cdp-view.html` 只有一块 canvas：等比自适应、手机触摸点击与滑动、
+  隐藏输入层承接 IME 与粘贴、断线自动重连。放进 iframe（URL 带 `?app=1`）时
+  收起工具栏，看起来就是飞牛里的原生 App。
+- 桥**只用 Node 内置模块**，运行时调用 WorkBuddy 官方包自带的
+  `resources/runtime/node/bin/node`（v22），不装 npm 包、不依赖系统 node。
+- **动态调试端口**：每次启动桌面端挑一个真正空闲的端口写进
+  `$APP_DATA/gui/cdp.port`，桥与看门狗都跟随该文件。避免旧 Electron 子进程
+  还占着 9222 时新实例报 `Cannot start http server for devtools`，
+  而 Chromium 不会重试、调试端口永久失效的坑。
+- 桌面变成三个图标：**WorkBuddy**（网页版 8090）、
+  **WorkBuddy 桌面**（CDP 投屏 6081）、**WorkBuddy 桌面（VNC）**（noVNC 兼容 6080）。
+
+### 修复：看门狗把「有画面」误判成黑屏，每 80 秒重启一次桌面
+
+- `_screen_blank()` 的返回语义是「0 = 有画面，1 = 全黑」，
+  但看门狗写成了 `if _screen_blank; then` —— **画面正常时反而累加黑屏计数**，
+  于是每约 80 秒杀掉桌面端重启一次。这正是「运行中突然中断、
+  每次只能重新发命令让它继续」的根因，也不断留下 Electron 孤儿进程吃内存。
+- 现在改为 `if ! _screen_blank`，并**优先用 CDP 判断**：
+  只要 `/json/list` 还能拿到 page，就认为主界面正常，
+  X 根窗口截图黑不黑都不重启（CDP 抓的是 renderer，窗口没映射时照样有画面）。
+- 另加重启闸门：10 分钟内最多 2 次，避免真陷入崩溃循环时把内存打满拖垮 NAS。
+
+### 修复：升级用户拿不到随 fpk 分发的 GUI 资产
+
+- 官方 WorkBuddy 版本未变时 `install_init` 会跳过解包（`INSTALL_SKIP=1`），
+  而原先 noVNC / websockify / gui.sh 的部署整块写在解包分支里 ——
+  从旧版升级的用户会永远停在旧桌面运行时，新增的 CDP 桥也部署不上。
+- GUI 资产部署抽成 `_deploy_gui_assets()`，解包与跳过解包两条路径都会调用；
+  部署前先停旧 GUI 栈（运行中的看门狗是已加载旧脚本的独立进程），
+  由 `install_callback` 重新拉起整套新栈。
+
+### 修复：免密模式下 VNC 桌面入口仍带密码参数
+
+- `_write_desktop_entry` 在没加载 `gui.sh` 时会无条件把 `vnc_pass.txt`
+  追加到 noVNC URL。默认 `VNC_AUTH=none` 根本用不到密码，反而会弹出密码框。
+  现在只有显式 `WORKBUDDY_VNC_AUTH=password` 才带。
+- 桌面入口配置顺手改成严格合法 JSON（原先最后一个条目带尾随逗号）。
+
+### 桌面 GUI 基础栈（noVNC 兼容模式，端口 6080）
 
 - NAS 没有显示器，但 WorkBuddy 桌面端是 Electron 应用（内嵌 Chromium），
   必须有图形栈才能跑。安装器现在会部署一套完整的桌面 GUI 栈：
@@ -31,8 +81,8 @@
   现已挪到 **`install_callback`**（安装完成后）执行。
 - **根因二**：入口配置里 `allUsers` 为 `false`，图标只对安装时那个用户的桌面可见，
   换个账号登录飞牛就找不到。已改为 `true`。
-- 现在桌面上会有两个图标：**WorkBuddy**（网页版，8090）与
-  **WorkBuddy 桌面**（完整桌面端，6080）。
+- 现在桌面上会有三个图标：**WorkBuddy**（网页版，8090）、
+  **WorkBuddy 桌面**（CDP 投屏，6081）与 **WorkBuddy 桌面（VNC）**（noVNC 兼容，6080）。
 
 ### 修复：桌面端重启后 Electron 子进程残留
 
@@ -49,10 +99,10 @@
   「进程活着、屏幕全黑」——noVNC 里只剩黑屏，刷新也没用，用户的 agent 任务同时被打断。
 - 三处修复：
   1. **openbox 去掉标题栏的关闭按钮**（`<decor>` 只保留 menu + maximize），从根上点不到 X；
-  2. 看门狗只对「进程真的死了」立即重启；「画面黑」改为**连续 3 次（约 60 秒）**才判定
-     （此前每 20 秒判一次，会把「用户切 workspace / 窗口最小化 / 画面重绘」误判成被误关，
-     实测误杀 10 次）；
-  3. 启动宽限期 120 秒（Electron 冷启动要 30–60 秒，那期间屏幕本来就是黑的）。
+  2. 看门狗只对「进程真的死了」立即重启；「画面黑」需**连续 4 次（约 80 秒）**才判定，
+     且启动后 180 秒内一律不判定（Electron 冷启动要 30–60 秒，那期间屏幕本来就是黑的）；
+  3. 启用 CDP 后，看门狗优先看 9222 是否还有 page target —— 主界面还活着就不重启，
+     彻底避开「X 截图黑但 renderer 正常」这类误判（详见上面看门狗修复一节）。
 
 ### 修复：noVNC 打开后停在「连接」按钮
 

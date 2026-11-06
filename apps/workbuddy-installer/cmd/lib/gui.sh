@@ -10,7 +10,9 @@
 #   Xtigervnc :1        虚拟显示 + VNC 服务（仅监听 127.0.0.1）
 #   openbox (DISPLAY=:1) 窗口管理器 —— 没有它 Electron 窗口不会映射（黑屏）
 #   workbuddy (Electron) 官方桌面客户端，独立 HOME，与网关登录态互不影响
-#   websockify :6080    把 VNC 桥接成 WebSocket，并托管 noVNC 前端
+#   websockify :6080    把 VNC 桥接成 WebSocket，并托管 noVNC 前端（兼容/兜底）
+#   cdp-bridge :6081    直接接 Electron 的 CDP，把渲染帧投到网页并回传输入
+#                       —— 没有 VNC 工具栏、可自适应手机屏幕，更接近原生 App
 #
 # 本文件会被复制到 $APP_DATA/gui.sh 供运行时使用；
 # 安装器侧（install_init / install_callback / main）通过 source 引用其中的函数。
@@ -32,6 +34,12 @@ LOGDIR="$RUNDIR/logs"
 DISPLAY_NUM=1
 VNC_PORT=5901
 HTTP_PORT=6080
+# CDP 投屏：Electron 调试端口只监听本机，网页服务另起一个端口。
+# 端口会在每次启动桌面端时挑一个真正空闲的（旧进程刚被杀时 socket 可能还没释放），
+# 实际端口写到 cdp.port，投屏桥与看门狗都从这里读，重启后也能自动跟上。
+CDP_DEBUG_PORT="${WORKBUDDY_CDP_DEBUG_PORT:-9222}"
+CDP_PORT_FILE="$RUNDIR/cdp.port"
+CDP_HTTP_PORT="${WORKBUDDY_CDP_HTTP_PORT:-6081}"
 # 与 WB 桌面窗口默认尺寸一致 → noVNC 里 1:1 显示，无需缩放，手机上也看得清
 SCREEN="1200x800"
 DEPTH=24
@@ -76,8 +84,14 @@ gui_supported() {
         have_cmd "$_t" || return 1
     done
 
-    # 内存：Electron 桌面端需要 ≥3GB 总内存
-    _mb=$(free -m 2>/dev/null | awk '/^Mem:/{print $2}')
+    # 内存：Electron 桌面端需要 ≥3GB 总内存。
+    # 优先读 /proc/meminfo —— free -m 的输出会随 locale 变化：
+    # 中文飞牛输出的是「内存：」而不是「Mem:」，awk '/^Mem:/' 会取到空值，
+    # 把 16GB 的机器误判成内存不足，整个 GUI 被悄悄跳过（实测踩过）。
+    _mb=$(awk '/^MemTotal:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)
+    case "$_mb" in
+        ''|*[!0-9]*) _mb=$(free -m 2>/dev/null | awk 'NR==2{print $2}') ;;
+    esac
     case "$_mb" in ''|*[!0-9]*) return 1 ;; esac
     [ "$_mb" -ge 3072 ] || return 1
 
@@ -92,7 +106,10 @@ gui_supported() {
 
 # 不支持时给用户的说明（写进安装日志）
 gui_skip_reason() {
-    _mb=$(free -m 2>/dev/null | awk '/^Mem:/{print $2}')
+    _mb=$(awk '/^MemTotal:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)
+    case "$_mb" in
+        ''|*[!0-9]*) _mb=$(free -m 2>/dev/null | awk 'NR==2{print $2}') ;;
+    esac
     case "$(uname -m)" in
         x86_64|amd64) ;;
         *)
@@ -173,8 +190,16 @@ gui_desktop_url() {
     printf '%s' "$_u"
 }
 
+# 新的「原生 App 式」桌面入口：CDP 投屏页面。
+# app=1 让前端收起工具栏，只留「⌨ 输入」和状态点，放进 fnOS 的 iframe 更像原生。
+cdp_desktop_url() { printf '/?app=1'; }
+
 # ---------------------------------------------------------------- 密码
 gen_password() {
+    # 免密模式下根本用不到 vncpasswd 生成的认证文件。
+    # 不短路的话，精简系统上没有 vncpasswd 会刷一句
+    # 「chmod: 无法访问 vnc.pass」的无害但吓人的报错。
+    [ "$VNC_AUTH" = "none" ] && return 0
     [ -s "$PW_TXT" ] && [ -s "$PW_ENC" ] && return 0
     _pw=$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 12)
     [ -n "$_pw" ] || _pw="wb$(date +%s | tail -c 7)"
@@ -322,18 +347,71 @@ stop_desktop() {
     rm -f "$_pf" "$RUNDIR/workbuddy_pgid"
 }
 
+# 调试端口是否真的可以 bind（只看 LISTEN 不够：刚被杀的进程可能还持有 socket）
+cdp_port_free() {
+    python3 - "$1" <<'PY' 2>/dev/null
+import socket, sys
+s = socket.socket()
+try:
+    s.bind(("127.0.0.1", int(sys.argv[1])))
+    print("yes")
+except Exception:
+    print("no")
+finally:
+    s.close()
+PY
+}
+
+# 选一个空闲端口，并把结果写到 cdp.port 供投屏桥 / 看门狗读取。
+#
+# 为什么不能写死 9222：看门狗或用户手动 restart_desktop 时，
+# 旧 Electron 的子进程（zygote / sandbox-center / daemon）可能还没完全退出，
+# 它持有的 9222 socket 尚未释放。新实例这时启动会报
+#   "Cannot start http server for devtools."
+# 而且 Chromium **不会重试**，调试端口就永久废了 —— 表现是 CDP 投屏一直连不上，
+# 但 X 桌面（noVNC）看着完全正常，很难排查。
+choose_cdp_port() {
+    _base="${WORKBUDDY_CDP_DEBUG_PORT:-9222}"
+    _p=$_base
+    _try=0
+    while [ "$_try" -lt 8 ]; do
+        if [ "$(cdp_port_free "$_p")" != "yes" ]; then
+            sleep 3      # 给旧进程一点时间释放 socket
+        fi
+        if [ "$(cdp_port_free "$_p")" = "yes" ]; then
+            printf '%s\n' "$_p" >"$CDP_PORT_FILE" 2>/dev/null || true
+            CDP_DEBUG_PORT="$_p"
+            [ "$_p" != "$_base" ] && \
+                gui_log "调试端口 $_base 被占用，改用 $_p（已写入 cdp.port）"
+            return 0
+        fi
+        _p=$(( _p + 1 ))
+        _try=$(( _try + 1 ))
+    done
+    gui_warn "找不到可用的 CDP 调试端口（从 $_base 起试了 8 个）"
+    return 1
+}
+
 start_desktop() {
     gui_log "启动 WorkBuddy 桌面客户端（软件渲染，首次启动约需 30–60 秒）"
     cd "$APPRUN" || return 1
+    choose_cdp_port || return 1
     # 注意：启动时刻**不落文件**。看门狗的宽限期基准由它自己记在内存里，
     # 落文件会被清理逻辑删掉，导致宽限期失效（实测踩过）。
     # 用 setsid 让桌面端**独立成一个进程组**，停止时一杀就是整组。
+    #
+    # CDP 调试端口给投屏桥用：只监听 127.0.0.1，外部无法直连；
+    # --remote-allow-origins 允许本机桥的 WebSocket 接入。
+    # 这些开关不影响桌面端正常功能，也不改变登录态。
+    _cdp_args=(--remote-debugging-address=127.0.0.1
+               --remote-debugging-port="$CDP_DEBUG_PORT"
+               '--remote-allow-origins=*')
     if have_cmd setsid; then
         setsid env DISPLAY=":$DISPLAY_NUM" HOME="$GUI_HOME" \
-            ./workbuddy --no-sandbox >"$LOGDIR/workbuddy.log" 2>&1 &
+            ./workbuddy --no-sandbox "${_cdp_args[@]}" >"$LOGDIR/workbuddy.log" 2>&1 &
     else
         env DISPLAY=":$DISPLAY_NUM" HOME="$GUI_HOME" \
-            ./workbuddy --no-sandbox >"$LOGDIR/workbuddy.log" 2>&1 &
+            ./workbuddy --no-sandbox "${_cdp_args[@]}" >"$LOGDIR/workbuddy.log" 2>&1 &
     fi
     _dpid=$!
     save_pid workbuddy "$_dpid"
@@ -390,29 +468,84 @@ _in_startup_grace() {
     return 1
 }
 
+# 桌面主界面是否真的还活着。
+#
+# CDP 是 6081 投屏画面的来源：只要 /json/list 还能拿到 page，
+# 就说明 Electron 渲染进程在正常出画面。此时即便 X 根窗口截图是黑的
+# （窗口没映射 / 最小化 / 切了 workspace），也**绝不能**重启桌面端 ——
+# 重启一次要 30–60 秒，还会留下 Electron 孤儿进程吃内存。
+_cdp_alive() {
+    have_cmd curl || return 1
+    _p=$(cat "$CDP_PORT_FILE" 2>/dev/null || echo "$CDP_DEBUG_PORT")
+    curl -fsS -m 3 "http://127.0.0.1:${_p}/json/list" 2>/dev/null \
+        | grep -q '"type"[[:space:]]*:[[:space:]]*"page"'
+}
+
+# 重启频率闸门：10 分钟内最多 2 次。
+# 万一真的陷入崩溃/黑屏循环，宁可停下来报警，也不要把 16GB 内存打满拖垮 NAS。
+RESTART_WINDOW=600
+MAX_RESTARTS=2
+
 watchdog_loop() {
     gui_log "看门狗启动（每 20 秒检查一次，启动后 ${GRACE_SEC}s 内不判定）"
     # 宽限基准存在看门狗自己的内存里，不依赖任何标记文件
     _grace_until=$(( $(date +%s) + GRACE_SEC ))
+    _window_start=$(date +%s)
+    _restarts=0
     _blank=0
     while true; do
         sleep 20
-        # 1) 进程没了 —— 这才是真崩溃，自动重启
+        _now=$(date +%s)
+        if [ $(( _now - _window_start )) -ge "$RESTART_WINDOW" ]; then
+            _window_start=$_now
+            _restarts=0
+        fi
+
+        # 0) 投屏桥自己退出了就拉起，不影响桌面端
+        if [ -f "$CDP_DIR/cdp-bridge.js" ] && \
+           ! pid_matches "$(pidfile cdp)" "cdp-bridge.js"; then
+            gui_log "看门狗：CDP 投屏桥已退出 → 拉起"
+            start_cdp_bridge || true
+        fi
+
+        # 1) 进程没了 —— 这才是真崩溃
         if ! pid_matches "$(pidfile workbuddy)" "workbuddy --no-sandbox"; then
+            if [ "$_restarts" -ge "$MAX_RESTARTS" ]; then
+                gui_warn "看门狗：桌面进程已退出，但 ${RESTART_WINDOW}s 内已重启 ${_restarts} 次，暂停自动重启以免拖垮内存"
+                continue
+            fi
             gui_log "看门狗：桌面进程已退出 → 自动重启"
             restart_desktop
+            _restarts=$(( _restarts + 1 ))
             _grace_until=$(( $(date +%s) + GRACE_SEC ))
             _blank=0
             sleep 30
             continue
         fi
-        # 2) 进程活着但画面没了（误关窗口 / 渲染崩了）
+
+        # 2) CDP 还活着 = 主界面正常。X 截图黑不黑都不重启。
+        #    这一条很关键：CDP 抓的是 renderer，窗口即使没映射照样有画面；
+        #    过去正是把「X 截图黑」当成故障，导致每隔约 80 秒就重启一次，
+        #    用户表现为「运行中突然中断」，孤儿进程还会把内存吃满。
+        if _cdp_alive; then
+            _blank=0
+            continue
+        fi
+
+        # 3) CDP 也拿不到，才按老办法看 X 屏幕（兼容未启用 CDP 的旧部署）
         _in_startup_grace && { _blank=0; continue; }
-        if _screen_blank; then
+        # 注意 _screen_blank 的返回值：0 = 有画面，1 = 全黑
+        if ! _screen_blank; then
             _blank=$(( _blank + 1 ))
             if [ "$_blank" -ge 4 ]; then
+                if [ "$_restarts" -ge "$MAX_RESTARTS" ]; then
+                    gui_warn "看门狗：屏幕持续无画面，但 ${RESTART_WINDOW}s 内已重启 ${_restarts} 次，暂停自动重启"
+                    _blank=0
+                    continue
+                fi
                 gui_log "看门狗：屏幕持续无画面 ${_blank} 次（约 80 秒）→ 重启桌面"
                 restart_desktop
+                _restarts=$(( _restarts + 1 ))
                 _grace_until=$(( $(date +%s) + GRACE_SEC ))
                 _blank=0
                 sleep 30
@@ -432,6 +565,47 @@ start_watchdog() {
 
 stop_watchdog() {
     kill_one watchdog "watchdog_loop"
+}
+
+# ---------------------------------------------------------------- CDP 投屏桥
+#
+# 与 noVNC 并存：6080 保留 VNC 兼容模式，6081 是新的原生 App 式界面。
+# 桥本身只用 Node 内置模块，用 WorkBuddy **自带的** Node 运行即可
+# （系统里往往没有 node，也没必要为此装一个）。
+CDP_NODE="$APPRUN/resources/runtime/node/bin/node"
+CDP_DIR="$VENDOR/cdp"
+
+start_cdp_bridge() {
+    [ -x "$CDP_NODE" ] || {
+        gui_warn "缺少内置 Node 运行时，跳过 CDP 投屏：$CDP_NODE"; return 1; }
+    [ -f "$CDP_DIR/cdp-bridge.js" ] && [ -f "$CDP_DIR/cdp-view.html" ] || {
+        gui_warn "缺少 CDP 投屏资源：$CDP_DIR"; return 1; }
+
+    if is_alive "$(pidfile cdp)"; then
+        gui_log "CDP 投屏桥已在运行"
+        return 0
+    fi
+    gui_log "启动 CDP 投屏桥（网页 $CDP_HTTP_PORT → CDP 127.0.0.1:$(cat "$CDP_PORT_FILE" 2>/dev/null || echo "$CDP_DEBUG_PORT")）"
+    setsid env CDP_PORT="$CDP_DEBUG_PORT" CDP_PORT_FILE="$CDP_PORT_FILE" \
+        CDP_HTTP_PORT="$CDP_HTTP_PORT" \
+        "$CDP_NODE" "$CDP_DIR/cdp-bridge.js" \
+        >"$LOGDIR/cdp-bridge.log" 2>&1 &
+    save_pid cdp $!
+
+    for _i in $(seq 1 10); do
+        port_listening "$CDP_HTTP_PORT" && break
+        sleep 1
+    done
+    if ! port_listening "$CDP_HTTP_PORT"; then
+        gui_warn "CDP 投屏桥未能在 $CDP_HTTP_PORT 监听，见 $LOGDIR/cdp-bridge.log"
+        return 1
+    fi
+    gui_log "CDP 投屏桥已就绪"
+    return 0
+}
+
+stop_cdp_bridge() {
+    kill_one cdp "cdp-bridge.js"
 }
 
 # ---------------------------------------------------------------- 启停
@@ -515,6 +689,10 @@ gui_start() {
     fi
 
     sleep 3
+    # --- 5) CDP 投屏桥（原生 App 式界面，6081）---
+    # 放在最后：它会自己去连 9222，桌面端还在冷启动时会自行重试，
+    # 不会拖慢整个 GUI 栈的启动；失败也只影响新界面，noVNC 仍可用。
+    start_cdp_bridge || gui_warn "CDP 投屏不可用，可继续使用 6080 的 noVNC 兼容模式"
     start_watchdog
     gui_log "桌面 GUI 已就绪"
     gui_url
@@ -523,6 +701,7 @@ gui_start() {
 
 gui_stop() {
     stop_watchdog
+    stop_cdp_bridge
     kill_one ws "websockify"
     stop_desktop
     kill_one openbox "openbox"
@@ -550,11 +729,15 @@ gui_status() {
     _gui_check xtigervnc "Xtigervnc"     "虚拟显示+VNC (:1 / 5901)"
     _gui_check openbox   "openbox"       "窗口管理器 openbox"
     _gui_check workbuddy "workbuddy --no-sandbox" "桌面客户端 workbuddy"
-    _gui_check ws        "websockify"    "noVNC 网页 (:6080)"
+    _gui_check ws        "websockify"    "noVNC 兼容模式 (:6080)"
+    _gui_check cdp       "cdp-bridge.js" "CDP 投屏 (:6081)"
     _gui_check watchdog  "watchdog_loop" "看门狗（自动恢复误关窗口）"
     printf '  ─────────────────────────\n'
     printf '  VNC 5901 监听: %s\n' "$(port_listening 5901 && echo 是 || echo 否)"
     printf '  noVNC 6080 监听: %s\n' "$(port_listening 6080 && echo 是 || echo 否)"
+    printf '  CDP 网页 6081 监听: %s\n' "$(port_listening "$CDP_HTTP_PORT" && echo 是 || echo 否)"
+    _cp=$(cat "$CDP_PORT_FILE" 2>/dev/null || echo "$CDP_DEBUG_PORT")
+    printf '  Electron 调试 %s 监听: %s\n' "$_cp" "$(port_listening "$_cp" && echo 是 || echo 否)"
     printf '  内存占用: %s\n' "$(ps -eo rss,args 2>/dev/null | grep -E 'workbuddy --no-sandbox|Xtigervnc :1' | grep -v grep | awk '{s+=$1} END {printf "%.0f MB", s/1024}')"
     echo
 }
@@ -563,6 +746,10 @@ gui_url() {
     _pw=$(vnc_password)
     _host=$(hostname -I 2>/dev/null | awk '{print $1}')
     [ -n "$_host" ] || _host="<NAS-IP>"
+    echo "  ★ 推荐：原生 App 式界面（CDP 投屏，手机/iframe 自适应）"
+    echo "    http://${_host}:${CDP_HTTP_PORT}/"
+    echo
+    echo "  兼容模式：noVNC（整块虚拟桌面，可调分辨率）"
     if [ "$VNC_AUTH" = "password" ]; then
         echo "  在浏览器打开（会自动填好密码）："
         echo "    http://${_host}:${HTTP_PORT}/vnc.html?autoconnect=true&resize=scale&password=${_pw}"
@@ -630,7 +817,10 @@ case "${1:-status}" in
         echo "  已重启，约 30–60 秒后界面恢复；刷新一下 noVNC 页面即可"
         ;;
     password) vnc_password; echo ;;
+    cdp-start) start_cdp_bridge ;;
+    cdp-stop)  stop_cdp_bridge ;;
+    cdp-url)   cdp_desktop_url; echo ;;
     __watchdog_loop) watchdog_loop ;;
-    *) echo "用法: $0 {start|stop|restart|status|url|login|fix|prepare|password}"; exit 1 ;;
+    *) echo "用法: $0 {start|stop|restart|status|url|login|fix|prepare|password|cdp-start|cdp-stop}"; exit 1 ;;
 esac
 fi

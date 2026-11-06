@@ -197,7 +197,7 @@ for f in "$DIST"/*.fpk; do
     case "$base" in
         "${APP_NAME}_${APP_VERSION}_x86.fpk") PLAT=x86 ;;
         "${APP_NAME}_${APP_VERSION}_arm.fpk") PLAT=arm ;;
-        *) warn "产物名异常：$base（应为 ${APP_NAME}_${APP_VERSION}_<plat>.fpk）"; continue ;;
+        *) warn "产物名异常：${base}（应为 ${APP_NAME}_${APP_VERSION}_<plat>.fpk）"; continue ;;
     esac
 
     LIST=$(tar -tzf "$f" 2>/dev/null || true)
@@ -208,7 +208,8 @@ for f in "$DIST"/*.fpk; do
 
     # 必需文件检查
     MISSING=""
-    for must in manifest cmd/main cmd/install_init config/privilege ICON.PNG ICON_256.PNG; do
+    for must in manifest cmd/main cmd/install_init config/privilege ICON.PNG ICON_256.PNG \
+                cmd/vendor/cdp/cdp-bridge.js cmd/vendor/cdp/cdp-view.html; do
         echo "$LIST" | grep -qx "$must" || MISSING="$MISSING $must"
     done
     if [ -n "$MISSING" ]; then

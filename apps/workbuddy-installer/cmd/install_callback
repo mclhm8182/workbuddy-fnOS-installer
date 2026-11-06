@@ -32,7 +32,7 @@ step "配置桌面入口"
 _ensure_auth_files "$APP_DATA"
 if _write_desktop_entry "$APP_DATA" "$GUI_ON"; then
     ok "桌面入口已配置"
-    [ "$GUI_ON" = "1" ] && hint "桌面将出现两个图标：WorkBuddy（网页版）与 WorkBuddy 桌面（noVNC）"
+    [ "$GUI_ON" = "1" ] && hint "桌面将出现三个图标：WorkBuddy（网页版）、WorkBuddy 桌面（CDP 原生投屏）、WorkBuddy 桌面（VNC 兼容）"
 else
     warn "桌面入口配置未写入；若图标不出现，可手动编辑 $APP_DIR/ui/config"
 fi
@@ -52,7 +52,7 @@ if [ "$GUI_ON" = "1" ] && [ -x "$APP_DATA/gui.sh" ]; then
     if [ -f "$APP_DATA/gui/ws.pid" ] && kill -0 "$(cat "$APP_DATA/gui/ws.pid" 2>/dev/null)" 2>/dev/null; then
         info "桌面 GUI 已在运行"
     else
-        info "启动桌面 GUI（noVNC，端口 6080）"
+        info "启动桌面 GUI（CDP 投屏 6081 + noVNC 兼容 6080）"
         setsid nohup /bin/bash "$APP_DATA/gui.sh" start >/dev/null 2>&1 </dev/null &
         sleep 2
     fi

@@ -97,7 +97,7 @@ start_gui() {
         return 0
     fi
 
-    log_msg "Starting desktop GUI (noVNC) in background..."
+    log_msg "Starting desktop GUI (CDP cast + noVNC) in background..."
     setsid nohup /bin/bash "$_gui_script" start >>"$LOG_FILE" 2>&1 </dev/null &
     return 0
 }

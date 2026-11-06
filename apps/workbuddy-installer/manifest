@@ -15,4 +15,4 @@ desktop_uidir = ui
 desktop_applaunchname = fnwb.workbuddy.main
 install_type = root
 ctl_stop = true
-changelog = 修复并新增：把 WorkBuddy 原生桌面端跑进飞牛（noVNC 远程，桌面新增「WorkBuddy 桌面」图标），桌面图标改为对所有用户可见并修好首次安装不出现的问题（桌面入口配置改到安装完成后的 install_callback 写入，此前写在安装前必然失败）；同时修掉桌面端重启后 Electron 子进程残留白占 1GB 内存的问题；低内存机型（如 2GB 的 ARM OEC）自动跳过桌面 GUI 并给出说明，仅保留网页版。
+changelog = 桌面端新增 CDP 投屏（6081）：直接把 Electron 渲染帧投进网页，点开像飞牛原生 App，手机自适应；原 noVNC 保留为「VNC 兼容」入口（6080）。修复看门狗把「画面正常」误判成故障、每隔约 80 秒重启桌面并累积孤儿进程吃满内存的问题；顺带修掉免密模式下 VNC 入口仍带密码参数。低内存机型（如 2GB 的 ARM OEC）仍自动跳过桌面 GUI。

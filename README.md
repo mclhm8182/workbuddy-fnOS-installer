@@ -24,33 +24,21 @@ sha256sum fnwb.workbuddy_1.2.6_x86.fpk
 
 应用详情显示 `v1.2`，应用内显示完整版本 `v1.2.6`。各版本更新说明见 [GitHub Releases](https://github.com/mclhm8182/workbuddy-fnOS-installer/releases/latest) 附带的说明。
 
-## 1.2.7 更新了什么
+## 1.2.7 更新了什么（尚未发布，本地试用中）
 
-把 WorkBuddy **原生桌面端**跑进飞牛了：桌面多一个「WorkBuddy 桌面」图标，点开就是完整桌面客户端（积分、项目、专家技能连接器都有），浏览器里远程操作。同时修好桌面图标不出现、以及桌面端重启后白占 1GB 内存两个老问题。
+把 WorkBuddy **原生桌面端**跑进飞牛，并用 **CDP 投屏**取代 VNC 作为默认桌面入口：点「WorkBuddy 桌面」，界面直接嵌在飞牛的 iframe 里，没有 VNC 工具栏，手机上自适应，看起来就是原生 App。积分、项目、专家技能连接器这些桌面端功能都在。原来那套 noVNC 保留成「WorkBuddy 桌面（VNC）」作兼容兜底。
 
-- **新增桌面 GUI 模式**：NAS 没有显示器，但桌面端是 Electron 应用（内嵌 Chromium），必须有图形栈。
-  安装器会部署 `Xtigervnc`（虚拟显示）+ `openbox` + 官方桌面客户端 + `websockify`/`noVNC` 一整套，
-  端口 **6080**。noVNC 与 websockify **随包分发**（约 1.5MB），安装时无需联网。
-- **访问密码**：默认与 8090 网关一致**不设密码**（局域网内双击桌面图标即可进入，不必手输）。
-  需要更严格的防护时，把 `gui.sh` 里的 `VNC_AUTH` 改成 `password` 后 `restart`；
-  这时桌面图标会自动带上密码，双击仍然直接进。
-- **低内存机型自动跳过**：内存 <3GB 或依赖缺失时不启用桌面 GUI，仅保留网页版；
-  ARM 机型额外要求 ≥4GB（2GB 的 OEC 会被跳过）。可用 `WORKBUDDY_GUI=1` / `=0` 强制开关。
-- **修复桌面图标不出现**：桌面入口配置原先写在安装**前**（那时注册目录还不存在，必然失败），
-  已挪到安装**完成**后的 `install_callback`；同时 `allUsers` 改为 `true`（原先只对安装者本人可见）。
-  现在桌面会有两个图标：**WorkBuddy**（网页版）与 **WorkBuddy 桌面**（完整桌面端）。
-- **修复桌面端重启后 Electron 子进程残留**：Electron 的子进程不随主进程退出，
-  实测残留两组孤儿、白占 1GB 以上；现改为整组杀。
-- **修复误关窗口后救不回来**：Electron 在 Linux 上关掉最后一个窗口不退出进程，
-  会变成「进程活着、屏幕全黑」。现去掉标题栏的关闭按钮（点不到 X），
-  看门狗也改严了判定（连续 80 秒全黑才重启，启动后 180 秒内不判定）。
-- **修复 noVNC 停在「连接」按钮**：noVNC 1.4 会用 localStorage 缓存挡掉 URL 参数，已随包打补丁修正。
-- **修复桌面端登录一直转圈**：桌面端要调起系统浏览器跳腾讯 SSO，NAS 上没有浏览器。
-  它生成的是服务端会话式链接，在别的设备打开完成授权后 NAS 端会自动登录；
-  新增 `gui.sh login` 子命令打印当前有效链接。
-- 沿用 1.2.6 的 web-ui 自动补齐与升级冲突修复、1.2.5 的 bundle 兼容修复。
+- **为什么不是直接嵌 WB 的原生 UI**：WB 桌面端是 Electron 应用，渲染进程依赖 Node / PTY / 本地 daemon，不是纯网页，没法像 marvis 那样直接 iframe。CDP 方案让 Electron 仍在本机完整运行，只把画面帧（`Page.startScreencast`）和输入事件（`Input.dispatch*`）接到浏览器上。
+- **三个桌面图标**：WorkBuddy（网页版 8090）、WorkBuddy 桌面（CDP 投屏 6081）、WorkBuddy 桌面（VNC）（noVNC 兼容 6080）。也可以直接打开 `http://<NAS地址>:6081/`。
+- **中文输入、手机触摸**：输入法文本走 `Input.insertText`，不受键盘布局影响；手机支持点击与滑动滚动，顶部「⌨ 输入」按钮唤起键盘，断线自动重连。
+- **零额外依赖**：投屏桥只用 Node 内置模块，运行时调用 WorkBuddy 官方包自带的 Node（v22），不装 npm 包、不依赖系统 node。
+- **默认免密**：与 8090 网关一致，局域网内双击即进。需要密码时把 `gui.sh` 的 `VNC_AUTH` 改成 `password` 再 `restart`，桌面图标会自动带上密码。
+- **低内存机型自动跳过**：内存 <3GB 或依赖缺失时不启用桌面 GUI，仅保留网页版；ARM 机型额外要求 ≥4GB（2GB 的 OEC 会被跳过）。可用 `WORKBUDDY_GUI=1` / `=0` 强制开关。
+- **修掉频繁中断**：看门狗此前把「有画面」误判成黑屏，每约 80 秒重启一次桌面端，用户的任务因此反复被打断，还不断留下 Electron 孤儿进程。现在优先用 CDP 判断主界面是否存活，并限制 10 分钟内最多重启 2 次。
+- **升级也能拿到新界面**：官方 WB 版本不变时安装器会跳过解包，此前会漏掉随 fpk 分发的 GUI 资产；现在解包与跳过解包两条路径都会刷新。顺带修掉中文系统下内存检测误判、以及免密模式 VNC 入口仍带密码参数两个问题。
+- 沿用 1.2.6 的 web-ui 自动补齐与升级冲突修复、1.2.5 的 bundle 兼容修复；桌面图标在安装完成后的 `install_callback` 写入、`allUsers=true`、Electron 子进程按进程组清理等修复也保留。
 
-完整清单见 [Release 说明](https://github.com/mclhm8182/workbuddy-fnOS-installer/releases/tag/v1.2.7)。
+完整清单见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 快速开始
 
