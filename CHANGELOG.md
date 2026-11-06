@@ -4,6 +4,26 @@
 
 把 WorkBuddy **原生桌面端**跑进飞牛：桌面新增「WorkBuddy 桌面」图标，点开就是完整桌面客户端（含积分、项目、专家技能连接器）。最终默认入口定为**原生 DOM 工作台**——浏览器里是真正的网页控件，输入、复制粘贴、滚动全部原生，任务仍由 NAS 桌面端执行；CDP 投屏降级为「桌面画面」用来看积分/设置等原生面板，noVNC 保留为「VNC 兼容」入口。
 
+### 修复：桌面端空转时长期占用一整核（NAS 发热）
+
+在 4 核 / 16GB 的飞牛上实测，桌面端连续跑 7 小时后三个 `workbuddy` 进程的
+生命周期 CPU 均值分别是 42.5% / 34.8% / 30.6%，两个温度区都顶到 95°C。
+日志里的根因是 `Exiting GPU process due to errors during initialization`——
+虚拟显示没有可用 GPU，Chromium 反复初始化 GPU 进程失败，全部合成压在 CPU 上；
+再叠加工作台观察脚本每 3 秒扫一次全 DOM（软渲染下每次 `innerText` 都会强制重排）。
+
+- 启动参数加 `--disable-gpu`、`--force-device-scale-factor=1`；新版日志里
+  GPU 相关报错归零，不再空转重试。
+- 观察脚本增加 `active` 开关：MutationObserver 去抖 220ms → 400ms，兜底轮询
+  3s → 5s 且只在有人看时跑；无客户端超过 3 分钟后桥主动关掉观察器并停掉
+  CSS 动画，任一客户端接入立刻恢复并补一份完整状态。
+- 新增 `WORKBUDDY_IDLE_MS` / `WORKBUDDY_IDLE_THROTTLE` 两个可调参数。
+  降频默认关闭（设为 >1 会让关掉网页后仍在跑的后台任务变慢）。
+- `/health` 增加 `idle` / `idleMs` 字段，方便确认降耗是否生效。
+
+实测（同一台机器、同一桌面端）：空闲稳态 CPU 从约 93% 降到 **1–2%**，
+有人在线时 2%，温度从 95°C 回落到 68–72°C。
+
 ### 新增：原生 DOM 工作台（默认桌面入口，6081 `/app`）
 
 - **不投像素，只投数据**：`cdp-bridge.js` 用 `Runtime.addBinding` 往 Electron renderer 注入观察脚本，

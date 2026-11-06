@@ -31,6 +31,7 @@
  *   CDP_VIEW         投屏页 HTML，默认同目录 cdp-view.html
  *   CDP_WORKBENCH    工作台 HTML，默认同目录 wb-workbench.html
  *   CDP_QUALITY / CDP_MAX_WIDTH / CDP_MAX_HEIGHT / CDP_MAX_FPS   投屏画质参数
+ *   CDP_IDLE_MS / CDP_IDLE_THROTTLE   无人访问时的降耗参数（见下文「空闲降耗」）
  */
 'use strict';
 
@@ -51,6 +52,14 @@ const QUALITY = Number(process.env.CDP_QUALITY || 70);
 const MAX_W = Number(process.env.CDP_MAX_WIDTH || 1600);
 const MAX_H = Number(process.env.CDP_MAX_HEIGHT || 1000);
 const MAX_FPS = Number(process.env.CDP_MAX_FPS || 20);
+// 无人访问时把渲染器降下来。NAS 上 Electron 的 GPU 进程起不来，全靠 CPU 软渲染，
+// 官方界面里的 CSS 动画 + 观察脚本的重排会让 4 核小机器长时间空烧一整核。
+//   CDP_IDLE_MS        无客户端多久后进入低功耗（默认 3 分钟）
+//   CDP_IDLE_THROTTLE  低功耗时的 JS 降频倍率，默认 1 = 不降频。
+//                      设 >1 会更凉，但关掉网页后正在跑的后台任务也会变慢，
+//                      所以默认关闭，需要极致降温再显式打开。
+const IDLE_MS = Math.max(30000, Number(process.env.CDP_IDLE_MS || 180000));
+const IDLE_RATE = Math.max(1, Number(process.env.CDP_IDLE_THROTTLE || 1));
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
 const clients = new Set();
@@ -69,6 +78,9 @@ const stats = { frames: 0, sent: 0, bytes: 0, started: Date.now() };
 let lastWbSig = '';
 let lastWbState = null;
 let wbInjected = false;
+// 低功耗状态：无客户端时关掉动画、停掉 DOM 观察器、给 renderer 的 JS 降频
+let rendererIdle = false;
+let noClientSince = Date.now();
 
 function log(...args) {
   console.log(new Date().toISOString().slice(11, 19), ...args);
@@ -191,6 +203,7 @@ function handleMessage(c, opcode, payload) {
   let m;
   try { m = JSON.parse(payload.toString('utf8')); } catch (e) { return; }
   c.alive = Date.now();
+  markActivity();
   // 工作台刚连上时先要一份当前状态（哪怕 CDP 还没就绪，也把缓存回给它）
   if (m.t === 'wbsync') {
     const snap = lastWbState || { t: 'wbstate', msgs: [], tasks: [], status: '', ready: false };
@@ -283,7 +296,11 @@ const WB_INJECT = `
   function post(o){
     try { window.__wbBridgePost(JSON.stringify(o)); } catch (e) {}
   }
+  // 没有网页客户端时桥会把观察器关掉。NAS 的 Electron 走软件渲染，
+  // 一次 innerText 全量扫描就要强制重排并重新光栅化整屏，空转时不能一直扫。
+  var active = true;
   function collect(){
+    if (!active) return;
     var root = document.querySelector('.cr-message-list__content');
     var msgs = [];
     if (root) {
@@ -323,14 +340,21 @@ const WB_INJECT = `
   }
   var timer = null;
   var mo = new MutationObserver(function(){
+    if (!active) return;
     if (timer) clearTimeout(timer);
-    timer = setTimeout(collect, 220);
+    timer = setTimeout(collect, 400);
   });
   mo.observe(document.body, { childList: true, subtree: true, characterData: true });
   window.__wbBridgeCollect = collect;
+  window.__wbBridgeSetActive = function(on){
+    active = !!on;
+    if (timer) { clearTimeout(timer); timer = null; }
+    // 重新有人看的时候立刻补一份完整状态，不靠轮询慢慢恢复
+    if (active) collect();
+  };
   collect();
-  // 虚拟列表 / 状态文字变化不一定触发 MutationObserver，兜底轮询
-  setInterval(collect, 3000);
+  // 兜底轮询只在有人看的时候跑，虚拟列表/状态文字变化不一定触发 MutationObserver
+  setInterval(function(){ if (active) collect(); }, 5000);
 })();
 `;
 
@@ -384,6 +408,52 @@ async function wbEval(expression) {
   const r = await cdpSend('Runtime.evaluate',
     { expression, returnByValue: true }, true);
   return r && r.result && r.result.value;
+}
+
+/* ------------------------------------------------------------ 空闲降耗
+ * 桌面端在 Xtigervnc 里没有 GPU（日志里是 Exiting GPU process due to errors
+ * during initialization），所有合成都压在 CPU 上。没有人打开网页时，让
+ * renderer 继续以满帧跑官方界面的动画没有意义，实测能空烧一整核 7 小时。
+ *
+ * 低功耗做三件事，全部可逆、不改动官方代码：
+ *   1) 注入一段 CSS 关掉 animation/transition，止住持续重绘
+ *   2) 关掉工作台的 MutationObserver 与兜底轮询，止住强制重排
+ *   3) 可选：Emulation.setCPUThrottlingRate 给 JS 降频（默认不启用）
+ * 任一客户端接入就立刻全部恢复，并补一份完整状态。
+ */
+const IDLE_CSS_ON =
+  "(function(){var s=document.getElementById('__wbIdleStyle');" +
+  "if(!s){s=document.createElement('style');s.id='__wbIdleStyle';" +
+  "s.textContent='*,*::before,*::after{animation:none!important;transition:none!important}';" +
+  "(document.head||document.documentElement).appendChild(s)}return 1})()";
+const IDLE_CSS_OFF =
+  "(function(){var s=document.getElementById('__wbIdleStyle');if(s)s.remove();return 1})()";
+
+async function setRendererIdle(on) {
+  if (!cdpReady || rendererIdle === on) return;
+  rendererIdle = on;
+  // rate=1 时连这条命令都不发：Chromium 会专门起一个 CPUThrottling 线程，
+  // 空载时反而是额外的常驻开销。
+  if (IDLE_RATE > 1) {
+    cdpSend('Emulation.setCPUThrottlingRate', { rate: on ? IDLE_RATE : 1 });
+  }
+  cdpSend('Runtime.evaluate',
+    { expression: on ? IDLE_CSS_ON : IDLE_CSS_OFF, returnByValue: true });
+  cdpSend('Runtime.evaluate', {
+    expression: 'window.__wbBridgeSetActive&&window.__wbBridgeSetActive(' +
+                (on ? 'false' : 'true') + ')',
+    returnByValue: true
+  });
+  if (on) {
+    log(`无客户端 ${Math.round(IDLE_MS / 60000)} 分钟，渲染器进入低功耗`);
+  } else {
+    log('渲染器恢复全速');
+  }
+}
+
+function markActivity() {
+  noClientSince = Date.now();
+  if (rendererIdle) setRendererIdle(false).catch(() => {});
 }
 
 async function wbSend(text) {
@@ -511,6 +581,8 @@ async function connectCdp() {
 
   ws.onopen = () => {
     cdpReady = true;
+    rendererIdle = false;   // 新连接是全速的，空闲计时器会按需重新降下来
+    noClientSince = Date.now();
     log('CDP 已连接:', cdpTarget, '|', String(target.url).slice(0, 80));
     broadcastText(statusPayload());
     cdpSend('Page.enable', {});
@@ -531,6 +603,7 @@ async function connectCdp() {
   const gone = () => {
     if (cdpWs !== ws) return;
     cdpReady = false; screencastOn = false; cdpWs = null;
+    rendererIdle = false;
     wbInjected = false; lastWbSig = ''; lastWbState = null;
     broadcastText({ t: 'wbstate', ready: false, msgs: [], tasks: [], status: '' });
     log('CDP 断开，准备重连');
@@ -587,6 +660,7 @@ function clientGone(c) {
   if (!clients.delete(c)) return;
   log('客户端断开，剩余', clients.size);
   broadcastText(statusPayload());
+  if (!clients.size) noClientSince = Date.now();
   if (!castCount() && screencastOn) {
     idleTimer = setTimeout(() => {
       idleTimer = null;
@@ -613,6 +687,7 @@ function attachClient(socket, head, req) {
   socket.setNoDelay(true);
   const c = { socket, buf: Buffer.alloc(0), frag: [], fragOp: 0, alive: Date.now(), mode: mode };
   clients.add(c);
+  markActivity();
   if (head && head.length) feed(c, head);
   socket.on('data', d => feed(c, d));
   socket.on('close', () => clientGone(c));
@@ -651,7 +726,9 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({
       ok: true, cdp: cdpReady, target: cdpTarget, w: meta.w, h: meta.h,
       clients: clients.size, frames: stats.frames, sent: stats.sent,
-      bytes: stats.bytes, uptime: Math.round((Date.now() - stats.started) / 1000)
+      bytes: stats.bytes, idle: rendererIdle,
+      idleMs: Math.max(0, Date.now() - noClientSince),
+      uptime: Math.round((Date.now() - stats.started) / 1000)
     }));
     return;
   }
@@ -678,6 +755,12 @@ setInterval(() => {
   for (const c of clients) {
     if (now - c.alive > 60000) { c.socket.destroy(); continue; }
     sendWs(c, 0x9, Buffer.alloc(0));
+  }
+  // 没有任何网页客户端时，让 renderer 进入低功耗；有人连上会立刻由
+  // markActivity() 恢复。CDP 断了就跳过，重连后 ws.onopen 会重置状态。
+  if (cdpReady && !clients.size && !rendererIdle &&
+      now - noClientSince >= IDLE_MS) {
+    setRendererIdle(true).catch(() => {});
   }
 }, 30000).unref();
 

@@ -40,6 +40,11 @@ HTTP_PORT=6080
 CDP_DEBUG_PORT="${WORKBUDDY_CDP_DEBUG_PORT:-9222}"
 CDP_PORT_FILE="$RUNDIR/cdp.port"
 CDP_HTTP_PORT="${WORKBUDDY_CDP_HTTP_PORT:-6081}"
+# 无人访问时的降耗参数：NAS 无可用 GPU，桌面端全靠 CPU 软渲染。
+# 关掉网页后超过 WORKBUDDY_IDLE_MS 毫秒，桥会停动画、停 DOM 观察。
+# WORKBUDDY_IDLE_THROTTLE 默认 1（只停动画，不降 JS 频率，以免影响后台任务）。
+CDP_IDLE_MS="${WORKBUDDY_IDLE_MS:-180000}"
+CDP_IDLE_THROTTLE="${WORKBUDDY_IDLE_THROTTLE:-1}"
 # 与 WB 桌面窗口默认尺寸一致 → noVNC 里 1:1 显示，无需缩放，手机上也看得清
 SCREEN="1200x800"
 DEPTH=24
@@ -403,9 +408,13 @@ start_desktop() {
     # CDP 调试端口给投屏桥用：只监听 127.0.0.1，外部无法直连；
     # --remote-allow-origins 允许本机桥的 WebSocket 接入。
     # 这些开关不影响桌面端正常功能，也不改变登录态。
+    # NAS 的虚拟显示没有可用 GPU，Chromium 会反复尝试初始化 GPU 进程再失败退出；
+    # 显式关掉 GPU、锁 1 倍缩放，避免额外进程和更大面积的软件光栅化。
     _cdp_args=(--remote-debugging-address=127.0.0.1
                --remote-debugging-port="$CDP_DEBUG_PORT"
-               '--remote-allow-origins=*')
+               '--remote-allow-origins=*'
+               --disable-gpu
+               --force-device-scale-factor=1)
     if have_cmd setsid; then
         setsid env DISPLAY=":$DISPLAY_NUM" HOME="$GUI_HOME" \
             ./workbuddy --no-sandbox "${_cdp_args[@]}" >"$LOGDIR/workbuddy.log" 2>&1 &
@@ -589,6 +598,7 @@ start_cdp_bridge() {
     gui_log "启动 CDP 投屏桥（网页 $CDP_HTTP_PORT → CDP 127.0.0.1:$(cat "$CDP_PORT_FILE" 2>/dev/null || echo "$CDP_DEBUG_PORT")）"
     setsid env CDP_PORT="$CDP_DEBUG_PORT" CDP_PORT_FILE="$CDP_PORT_FILE" \
         CDP_HTTP_PORT="$CDP_HTTP_PORT" \
+        CDP_IDLE_MS="$CDP_IDLE_MS" CDP_IDLE_THROTTLE="$CDP_IDLE_THROTTLE" \
         "$CDP_NODE" "$CDP_DIR/cdp-bridge.js" \
         >"$LOGDIR/cdp-bridge.log" 2>&1 &
     save_pid cdp $!
