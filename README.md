@@ -26,12 +26,12 @@ sha256sum fnwb.workbuddy_1.2.6_x86.fpk
 
 ## 1.2.7 更新了什么（尚未发布，本地试用中）
 
-把 WorkBuddy **原生桌面端**跑进飞牛，并用 **CDP 投屏**取代 VNC 作为默认桌面入口：点「WorkBuddy 桌面」，界面直接嵌在飞牛的 iframe 里，没有 VNC 工具栏，手机上自适应，看起来就是原生 App。积分、项目、专家技能连接器这些桌面端功能都在。原来那套 noVNC 保留成「WorkBuddy 桌面（VNC）」作兼容兜底。
+把 WorkBuddy **原生桌面端**跑进飞牛，并给它配了一个**原生 DOM 工作台**作为默认入口：点「WorkBuddy 桌面」，浏览器里是真正的网页控件——输入框用系统输入法、能直接复制粘贴和选词、滚动零延迟，任务仍由 NAS 上的桌面端执行，本地文件、专家、项目、账号积分都在。CDP 投屏降级成「桌面画面」（查看积分面板、设置窗口等仍是桌面端原生窗口的界面），noVNC 保留作最兜底的「WorkBuddy 桌面（VNC）」。
 
-- **为什么不是直接嵌 WB 的原生 UI**：WB 桌面端是 Electron 应用，渲染进程依赖 Node / PTY / 本地 daemon，不是纯网页，没法像 marvis 那样直接 iframe。CDP 方案让 Electron 仍在本机完整运行，只把画面帧（`Page.startScreencast`）和输入事件（`Input.dispatch*`）接到浏览器上。
-- **三个桌面图标**：WorkBuddy（网页版 8090）、WorkBuddy 桌面（CDP 投屏 6081）、WorkBuddy 桌面（VNC）（noVNC 兼容 6080）。也可以直接打开 `http://<NAS地址>:6081/`。
-- **中文输入、手机触摸**：输入法文本走 `Input.insertText`，不受键盘布局影响；手机支持点击与滑动滚动，顶部「⌨ 输入」按钮唤起键盘，断线自动重连。
-- **零额外依赖**：投屏桥只用 Node 内置模块，运行时调用 WorkBuddy 官方包自带的 Node（v22），不装 npm 包、不依赖系统 node。
+- **不投像素，只投数据**：CDP 往 Electron renderer 注入一段观察脚本，把对话消息、任务列表、运行状态通过 `Runtime` binding 推回桥，浏览器端用真正的 DOM 渲染。发消息走 `Input.insertText` + 调用官方发送按钮的 React `onClick`。这也回答了「为什么不像 marvis 那样直接 iframe 官方前端」——WB 的 renderer 依赖 Node / PTY / 本地 daemon，官方网页版又只连云端、没有「连接电脑」模式，所以壳得由我们自己写薄的一层，而不是把官方页面套过来。
+- **三个桌面图标**：WorkBuddy（网页版 8090）、WorkBuddy 桌面（原生工作台 6081 `/app`）、WorkBuddy 桌面（VNC）（noVNC 兼容 6080）。工作台里的「积分 / 桌面画面」按钮会打开投屏并展开头像菜单，用来处理积分这类仍是桌面端原生窗口的运营面板。
+- **输入体验全是浏览器原生的**：中文输入法、复制粘贴、选中文字、Ctrl / ⌘ + Enter 发送，长文本也不卡；每条消息可一键复制。投屏保留在 `/cast`。
+- **零额外依赖**：网页桥只用 Node 内置模块，运行时调用 WorkBuddy 官方包自带的 Node（v22），不装 npm 包、不依赖系统 node。
 - **默认免密**：与 8090 网关一致，局域网内双击即进。需要密码时把 `gui.sh` 的 `VNC_AUTH` 改成 `password` 再 `restart`，桌面图标会自动带上密码。
 - **低内存机型自动跳过**：内存 <3GB 或依赖缺失时不启用桌面 GUI，仅保留网页版；ARM 机型额外要求 ≥4GB（2GB 的 OEC 会被跳过）。可用 `WORKBUDDY_GUI=1` / `=0` 强制开关。
 - **修掉频繁中断**：看门狗此前把「有画面」误判成黑屏，每约 80 秒重启一次桌面端，用户的任务因此反复被打断，还不断留下 Electron 孤儿进程。现在优先用 CDP 判断主界面是否存活，并限制 10 分钟内最多重启 2 次。

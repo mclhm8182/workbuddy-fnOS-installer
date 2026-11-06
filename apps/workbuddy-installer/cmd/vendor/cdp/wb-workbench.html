@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>WorkBuddy 桌面</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #14161a; color: #e7e9ee;
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+
+  #top { display: flex; align-items: center; gap: 10px; flex: none; height: 48px;
+    padding: 0 14px; border-bottom: 1px solid #262a31; background: #191c21; }
+  #dot { width: 8px; height: 8px; border-radius: 50%; background: #e0a63c; flex: none; }
+  #dot.ok { background: #43c88a; } #dot.bad { background: #e06060; }
+  #brand { font-weight: 600; letter-spacing: .2px; }
+  #state { color: #8b93a1; font-size: 12px; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; max-width: 34vw; }
+  .sp { flex: 1; }
+  #top button, #composer button { appearance: none; border: 1px solid #343941; background: #242831;
+    color: #dfe3ea; font: inherit; font-size: 12px; padding: 6px 12px; border-radius: 8px;
+    cursor: pointer; }
+  #top button:hover, #composer button:hover { background: #303742; }
+  #top button:active, #composer button:active { transform: scale(.97); }
+  #menuBtn { display: none; }
+
+  #main { display: flex; flex: 1; min-height: 0; }
+  #side { width: 230px; flex: none; border-right: 1px solid #262a31; background: #171a1f;
+    overflow-y: auto; padding: 10px 8px; }
+  #side h3 { margin: 8px 8px 6px; color: #7f8794; font-size: 11px; font-weight: 600;
+    letter-spacing: .6px; text-transform: uppercase; }
+  .task { display: block; width: 100%; text-align: left; border: 0; background: transparent;
+    color: #cfd4dd; font: inherit; font-size: 13px; padding: 9px 10px; border-radius: 8px;
+    cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .task:hover { background: #242831; color: #fff; }
+  #side .empty { color: #6f7783; font-size: 12px; padding: 6px 10px; }
+
+  #chat { flex: 1; min-width: 0; overflow-y: auto; padding: 22px 20px 28px;
+    scroll-behavior: smooth; }
+  #chatInner { max-width: 860px; margin: 0 auto; }
+  .welcome { text-align: center; padding: 11vh 0 40px; color: #8b93a1; }
+  .welcome h1 { font-size: 26px; font-weight: 600; color: #e7e9ee; margin: 0 0 10px; }
+  .welcome p { margin: 0; font-size: 13px; }
+  .msg { position: relative; margin: 0 0 16px; display: flex; }
+  .msg.user { justify-content: flex-end; }
+  .bubble { max-width: min(88%, 760px); padding: 11px 14px; border-radius: 12px;
+    white-space: pre-wrap; word-break: break-word; font-size: 14px; line-height: 1.7; }
+  .msg.user .bubble { background: #2b3a55; border-bottom-right-radius: 4px; }
+  .msg.assistant .bubble { background: #20242b; border: 1px solid #2b3038;
+    border-bottom-left-radius: 4px; }
+  .who { font-size: 11px; color: #7f8794; margin: 0 0 5px; }
+  .copy { position: absolute; top: 2px; opacity: 0; border: 0; background: #2d333d;
+    color: #cfd4dd; font: inherit; font-size: 11px; padding: 3px 8px; border-radius: 6px;
+    cursor: pointer; transition: opacity .15s; }
+  .msg:hover .copy { opacity: 1; }
+  .msg.user .copy { left: -52px; } .msg.assistant .copy { right: -52px; }
+  #chat::-webkit-scrollbar, #side::-webkit-scrollbar { width: 8px; }
+  #chat::-webkit-scrollbar-thumb, #side::-webkit-scrollbar-thumb { background: #333942; border-radius: 8px; }
+
+  #composer { flex: none; border-top: 1px solid #262a31; background: #191c21; padding: 12px 20px 16px; }
+  #composerInner { max-width: 860px; margin: 0 auto; display: flex; gap: 10px; align-items: flex-end; }
+  #input { flex: 1; min-height: 66px; max-height: 180px; resize: vertical; padding: 10px 12px;
+    border: 1px solid #363c46; border-radius: 10px; background: #20242b; color: #eef1f6;
+    font: inherit; font-size: 16px; line-height: 1.6; outline: none; }
+  #input:focus { border-color: #5b8fe0; }
+  #input::placeholder { color: #737b88; }
+  #send { flex: none; padding: 10px 20px; font-size: 14px; border-color: #3c68ad;
+    background: #2f5da8; color: #fff; }
+  #send:disabled { opacity: .45; cursor: not-allowed; }
+  #hint { max-width: 860px; margin: 7px auto 0; color: #6f7783; font-size: 11px; }
+
+  #mask { display: none; position: fixed; inset: 48px 0 0; background: rgba(0,0,0,.5); z-index: 5; }
+  @media (max-width: 720px) {
+    #menuBtn { display: inline-block; }
+    #side { position: fixed; left: 0; top: 48px; bottom: 0; width: 250px; z-index: 6;
+      transform: translateX(-100%); transition: transform .2s; }
+    #side.open { transform: translateX(0); }
+    #mask.show { display: block; }
+    #state { max-width: 24vw; }
+    #composer { padding: 10px 12px 12px; }
+    .copy { opacity: 1; }
+    .msg.user .copy { left: auto; right: 0; top: -20px; }
+    .msg.assistant .copy { right: 0; top: -20px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="top">
+  <button id="menuBtn" title="任务列表">☰</button>
+  <span id="dot"></span>
+  <span id="brand">WorkBuddy</span>
+  <span id="state">正在连接 NAS 桌面…</span>
+  <span class="sp"></span>
+  <button id="newBtn" title="新建一个任务">＋ 新建任务</button>
+  <button id="castBtn" title="打开桌面画面查看积分、设置等原生界面">积分 / 桌面画面</button>
+</div>
+
+<div id="main">
+  <aside id="side"><h3>任务与空间</h3><div id="tasks"></div></aside>
+  <div id="chat"><div id="chatInner"></div></div>
+</div>
+<div id="mask"></div>
+
+<div id="composer">
+  <div id="composerInner">
+    <textarea id="input" placeholder="今天帮你做些什么？可以直接粘贴文字、用输入法打中文…" rows="3"></textarea>
+    <button id="send">发送</button>
+  </div>
+  <div id="hint">Ctrl / ⌘ + Enter 发送，Shift + Enter 换行 · 文字在这里输入，由 NAS 上的桌面端执行</div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var qs = new URLSearchParams(location.search);
+  var dot = document.getElementById('dot');
+  var stateEl = document.getElementById('state');
+  var chat = document.getElementById('chat');
+  var chatInner = document.getElementById('chatInner');
+  var tasksEl = document.getElementById('tasks');
+  var side = document.getElementById('side');
+  var mask = document.getElementById('mask');
+  var input = document.getElementById('input');
+  var sendBtn = document.getElementById('send');
+  var ws = null, retry = null, ready = false, stickBottom = true;
+  var lastSig = '';
+
+  function send(o) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(o)); }
+  function setConn(text, kind) {
+    stateEl.textContent = text;
+    dot.className = kind === 'ok' ? 'ok' : kind === 'bad' ? 'bad' : '';
+  }
+  function escStatus(s) { return (s || '').replace(/\s+/g, ' ').slice(0, 40); }
+  function cleanAgent(s) {
+    return String(s || '')
+      .replace(/^已完成\s*[\dhms分钟秒]+\s*/i, '')
+      .replace(/共消耗\s*\d+\s*Hy\d+\s*$/i, '')
+      .trim();
+  }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { toast('已复制'); }, fallback);
+    } else fallback();
+    function fallback() {
+      var t = document.createElement('textarea');
+      t.value = text; t.style.position = 'fixed'; t.style.opacity = '0';
+      document.body.appendChild(t); t.select();
+      try { document.execCommand('copy'); toast('已复制'); } catch (e) { toast('复制失败'); }
+      t.remove();
+    }
+  }
+  var toastEl = null;
+  function toast(msg) {
+    if (!toastEl) {
+      toastEl = document.createElement('div');
+      toastEl.style.cssText = 'position:fixed;bottom:96px;left:50%;transform:translateX(-50%);' +
+        'padding:8px 14px;border-radius:8px;background:#2a2f38;border:1px solid #3a414c;' +
+        'font-size:12px;z-index:20;pointer-events:none;transition:opacity .2s';
+      document.body.appendChild(toastEl);
+    }
+    toastEl.textContent = msg; toastEl.style.opacity = '1';
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { toastEl.style.opacity = '0'; }, 1400);
+  }
+
+  function renderTasks(tasks) {
+    tasksEl.textContent = '';
+    if (!tasks || !tasks.length) {
+      var e = document.createElement('div');
+      e.className = 'empty'; e.textContent = '暂无任务';
+      tasksEl.appendChild(e); return;
+    }
+    tasks.forEach(function (t) {
+      var b = document.createElement('button');
+      b.className = 'task';
+      b.textContent = t.text;
+      b.title = t.text;
+      b.onclick = function () {
+        send({ t: 'wbtask', index: t.i });
+        closeSide();
+        setConn('正在打开任务…', 'wait');
+      };
+      tasksEl.appendChild(b);
+    });
+  }
+
+  function renderMessages(s) {
+    var sig = JSON.stringify([s.msgs, s.title, s.welcome]);
+    if (sig === lastSig) return;   // 状态文字变化不必整块重绘
+    lastSig = sig;
+    chatInner.textContent = '';
+
+    if (s.welcome || !s.msgs || !s.msgs.length) {
+      var w = document.createElement('div');
+      w.className = 'welcome';
+      var h = document.createElement('h1'); h.textContent = 'WorkBuddy，我帮你';
+      var p = document.createElement('p');
+      p.textContent = '在下面输入要做什么，任务会在 NAS 上执行';
+      w.appendChild(h); w.appendChild(p);
+      chatInner.appendChild(w);
+      return;
+    }
+    s.msgs.forEach(function (m) {
+      var row = document.createElement('div');
+      row.className = 'msg ' + (m.role === 'user' ? 'user' : 'assistant');
+      var box = document.createElement('div');
+      var who = document.createElement('div');
+      who.className = 'who';
+      who.textContent = m.role === 'user' ? '我' : 'WorkBuddy';
+      var bubble = document.createElement('div');
+      bubble.className = 'bubble';
+      bubble.textContent = m.role === 'user' ? m.text : cleanAgent(m.text);
+      var cp = document.createElement('button');
+      cp.className = 'copy'; cp.textContent = '复制';
+      cp.onclick = function () { copyText(m.text); };
+      box.appendChild(who); box.appendChild(bubble);
+      row.appendChild(box); row.appendChild(cp);
+      chatInner.appendChild(row);
+    });
+    if (stickBottom) chat.scrollTop = chat.scrollHeight;
+  }
+
+  function render(s) {
+    if (!s || s.t !== 'wbstate') return;
+    ready = !!s.ready;
+    renderTasks(s.tasks);
+    renderMessages(s);
+    var status = escStatus(s.status);
+    if (!ready) setConn('桌面端启动中 / 已断开，正在重连…', 'bad');
+    else if (status) setConn(status, 'ok');
+    else setConn(s.welcome ? '已连接 · 新建任务' : '已连接 · ' + (s.title || '当前任务'), 'ok');
+    sendBtn.disabled = !ready || !s.editor;
+    input.disabled = !ready || !s.editor;
+    input.placeholder = s.editor
+      ? '今天帮你做些什么？可以直接粘贴文字、用输入法打中文…'
+      : '当前页面没有输入框，点「＋ 新建任务」开始';
+  }
+
+  function doSend() {
+    var text = input.value;
+    if (!text.trim()) return;
+    send({ t: 'wbsend', text: text });
+    input.value = '';
+    stickBottom = true;
+    setConn('已发送，等待 WorkBuddy 回复…', 'wait');
+  }
+
+  function closeSide() { side.classList.remove('open'); mask.classList.remove('show'); }
+  document.getElementById('menuBtn').onclick = function () {
+    side.classList.toggle('open'); mask.classList.toggle('show');
+  };
+  mask.onclick = closeSide;
+  document.getElementById('newBtn').onclick = function () {
+    send({ t: 'wbnew' }); closeSide(); setConn('正在新建任务…', 'wait');
+  };
+  document.getElementById('castBtn').onclick = function () {
+    // 积分、设置这类运营面板仍是桌面端自己的原生窗口，切到投屏画面看。
+    window.open('/cast?app=1', '_blank');
+    setTimeout(function () { send({ t: 'wbmenu' }); }, 900);
+    toast('已打开桌面画面，并展开头像菜单');
+  };
+  sendBtn.onclick = doSend;
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doSend(); }
+  });
+  chat.addEventListener('scroll', function () {
+    stickBottom = (chat.scrollTop + chat.clientHeight >= chat.scrollHeight - 40);
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && (!ws || ws.readyState === WebSocket.CLOSED)) connect();
+  });
+
+  function connect() {
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+    setConn('正在连接 NAS 桌面…', 'wait');
+    var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(proto + '//' + location.host + '/ws?mode=app');
+    ws.onopen = function () { send({ t: 'wbsync' }); setConn('已连接，读取当前任务…', 'wait'); };
+    ws.onmessage = function (ev) {
+      if (typeof ev.data !== 'string') return;   // 投屏帧，本页忽略
+      var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.t === 'wbstate') render(m);
+      else if (m.t === 'status' && !m.cdp) setConn('桌面端启动中 / 已断开，正在重连…', 'bad');
+    };
+    ws.onclose = function () {
+      ws = null; setConn('连接断开，正在重连…', 'bad');
+      clearTimeout(retry); retry = setTimeout(connect, 2500);
+    };
+    ws.onerror = function () { try { ws.close(); } catch (e) {} };
+  }
+
+  connect();
+  if (qs.get('focus') === '1') setTimeout(function () { input.focus(); }, 400);
+})();
+</script>
+</body>
+</html>

@@ -401,7 +401,7 @@ $_datadir/ui/config
     #   - 「WorkBuddy 桌面（VNC）」= 原来的 noVNC（6080），保留作兼容/兜底。
     # 端口与 gui.sh 的 CDP_HTTP_PORT / HTTP_PORT 默认值保持一致。
     if [ "$_with_gui" = "1" ]; then
-        _cdp_url="/?app=1"
+        _cdp_url="/app?app=1"
         if command -v cdp_desktop_url >/dev/null 2>&1; then
             _cdp_url=$(cdp_desktop_url)
         fi
@@ -520,7 +520,7 @@ _deploy_gui_assets() {
         cp -a "$_cmddir/vendor/noVNC" "$_datadir/vendor/" 2>/dev/null || true
         cp -a "$_cmddir/vendor/websockify" "$_datadir/vendor/" 2>/dev/null || true
     fi
-    # CDP 投屏桥（Node 服务 + 前端页面，无 npm 依赖）
+    # CDP 网页桥（Node 服务 + 工作台页面 + 投屏页面，无 npm 依赖）
     if [ -d "$_cmddir/vendor/cdp" ]; then
         cp -a "$_cmddir/vendor/cdp" "$_datadir/vendor/" 2>/dev/null || true
     fi
@@ -532,10 +532,11 @@ _deploy_gui_assets() {
             printf 'enabled\n' >"$_datadir/gui/gui.enabled" 2>/dev/null || true
             ok "桌面 GUI 已部署（CDP 投屏 6081 / noVNC 兼容 6080）"
             if [ -f "$_datadir/vendor/cdp/cdp-bridge.js" ] && \
-               [ -f "$_datadir/vendor/cdp/cdp-view.html" ]; then
-                log "CDP 投屏桥资源已部署"
+               [ -f "$_datadir/vendor/cdp/cdp-view.html" ] && \
+               [ -f "$_datadir/vendor/cdp/wb-workbench.html" ]; then
+                log "原生工作台与 CDP 投屏资源已部署"
             else
-                warn "CDP 投屏桥资源缺失，将只有 6080 的 noVNC 兼容模式"
+                warn "CDP 资源缺失，将只有 6080 的 noVNC 兼容模式"
             fi
         else
             warn "桌面 GUI 部署失败，将只提供网页版（8090）"

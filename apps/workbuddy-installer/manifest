@@ -15,4 +15,4 @@ desktop_uidir = ui
 desktop_applaunchname = fnwb.workbuddy.main
 install_type = root
 ctl_stop = true
-changelog = 桌面端新增 CDP 投屏（6081）：直接把 Electron 渲染帧投进网页，点开像飞牛原生 App，手机自适应；原 noVNC 保留为「VNC 兼容」入口（6080）。修复看门狗把「画面正常」误判成故障、每隔约 80 秒重启桌面并累积孤儿进程吃满内存的问题；顺带修掉免密模式下 VNC 入口仍带密码参数。低内存机型（如 2GB 的 ARM OEC）仍自动跳过桌面 GUI。
+changelog = 桌面端默认入口换成原生 DOM 工作台（6081 /app）：浏览器原生输入法、复制粘贴、选词与零延迟滚动，任务仍由 NAS 桌面端执行；CDP 投屏降级为 /cast 用来看积分与设置等原生面板，noVNC 保留为 VNC 兼容入口。修复看门狗把「画面正常」误判成故障、每隔约 80 秒重启桌面并累积孤儿进程吃满内存的问题；升级路径（官方版本未变、跳过解包）现在也会刷新随包 GUI 资产；顺带修掉中文系统下内存检测误判与免密模式 VNC 入口仍带密码参数。低内存机型仍自动跳过桌面 GUI。

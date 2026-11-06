@@ -3,17 +3,17 @@
 # SPDX-License-Identifier: MIT
 #
 # 作用：在没有物理显示器的 NAS 上跑起 WorkBuddy **原生桌面客户端**，
-#       并通过 noVNC 让用户用浏览器远程看到与操作它
-#       （可用积分、项目、专家技能连接器等桌面端独有功能）。
+#       默认用「原生 DOM 工作台」把对话/任务/状态投到网页（输入法、
+#       复制粘贴全部浏览器原生），并保留 CDP 投屏与 noVNC 作兼容模式。
+#       （可用积分、项目、专家技能连接器等桌面端独有功能。）
 #
 # 组成（自下而上）：
 #   Xtigervnc :1        虚拟显示 + VNC 服务（仅监听 127.0.0.1）
 #   openbox (DISPLAY=:1) 窗口管理器 —— 没有它 Electron 窗口不会映射（黑屏）
 #   workbuddy (Electron) 官方桌面客户端，独立 HOME，与网关登录态互不影响
-#   websockify :6080    把 VNC 桥接成 WebSocket，并托管 noVNC 前端（兼容/兜底）
-#   cdp-bridge :6081    直接接 Electron 的 CDP，把渲染帧投到网页并回传输入
-#                       —— 没有 VNC 工具栏、可自适应手机屏幕，更接近原生 App
-#
+#   cdp-bridge :6081    连 Electron CDP：/app 走结构化数据（默认），
+#                       /cast 走 JPEG 帧投屏（看积分/设置等原生面板）
+#   websockify :6080    把 VNC 桥接成 WebSocket，并托管 noVNC 前端（最兜底）
 # 本文件会被复制到 $APP_DATA/gui.sh 供运行时使用；
 # 安装器侧（install_init / install_callback / main）通过 source 引用其中的函数。
 #
@@ -190,9 +190,9 @@ gui_desktop_url() {
     printf '%s' "$_u"
 }
 
-# 新的「原生 App 式」桌面入口：CDP 投屏页面。
-# app=1 让前端收起工具栏，只留「⌨ 输入」和状态点，放进 fnOS 的 iframe 更像原生。
-cdp_desktop_url() { printf '/?app=1'; }
+# 默认桌面入口：原生 DOM 工作台（/app），不是投屏。
+# app=1 收起多余装饰，放进 fnOS 的 iframe 更像原生应用。
+cdp_desktop_url() { printf '/app?app=1'; }
 
 # ---------------------------------------------------------------- 密码
 gen_password() {
@@ -578,7 +578,8 @@ CDP_DIR="$VENDOR/cdp"
 start_cdp_bridge() {
     [ -x "$CDP_NODE" ] || {
         gui_warn "缺少内置 Node 运行时，跳过 CDP 投屏：$CDP_NODE"; return 1; }
-    [ -f "$CDP_DIR/cdp-bridge.js" ] && [ -f "$CDP_DIR/cdp-view.html" ] || {
+    [ -f "$CDP_DIR/cdp-bridge.js" ] && [ -f "$CDP_DIR/cdp-view.html" ] && \
+      [ -f "$CDP_DIR/wb-workbench.html" ] || {
         gui_warn "缺少 CDP 投屏资源：$CDP_DIR"; return 1; }
 
     if is_alive "$(pidfile cdp)"; then
@@ -730,7 +731,7 @@ gui_status() {
     _gui_check openbox   "openbox"       "窗口管理器 openbox"
     _gui_check workbuddy "workbuddy --no-sandbox" "桌面客户端 workbuddy"
     _gui_check ws        "websockify"    "noVNC 兼容模式 (:6080)"
-    _gui_check cdp       "cdp-bridge.js" "CDP 投屏 (:6081)"
+    _gui_check cdp       "cdp-bridge.js" "网页桥 (:6081，工作台/投屏)"
     _gui_check watchdog  "watchdog_loop" "看门狗（自动恢复误关窗口）"
     printf '  ─────────────────────────\n'
     printf '  VNC 5901 监听: %s\n' "$(port_listening 5901 && echo 是 || echo 否)"
@@ -746,10 +747,13 @@ gui_url() {
     _pw=$(vnc_password)
     _host=$(hostname -I 2>/dev/null | awk '{print $1}')
     [ -n "$_host" ] || _host="<NAS-IP>"
-    echo "  ★ 推荐：原生 App 式界面（CDP 投屏，手机/iframe 自适应）"
-    echo "    http://${_host}:${CDP_HTTP_PORT}/"
+    echo "  ★ 推荐：原生 DOM 工作台（输入法 / 复制粘贴 / 零延迟）"
+    echo "    http://${_host}:${CDP_HTTP_PORT}/app"
     echo
-    echo "  兼容模式：noVNC（整块虚拟桌面，可调分辨率）"
+    echo "  兼容模式：CDP 投屏（看积分面板、设置窗口等原生界面）"
+    echo "    http://${_host}:${CDP_HTTP_PORT}/cast"
+    echo
+    echo "  noVNC（整块虚拟桌面，最兜底）"
     if [ "$VNC_AUTH" = "password" ]; then
         echo "  在浏览器打开（会自动填好密码）："
         echo "    http://${_host}:${HTTP_PORT}/vnc.html?autoconnect=true&resize=scale&password=${_pw}"

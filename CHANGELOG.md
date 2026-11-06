@@ -2,9 +2,33 @@
 
 ## 1.2.7 — 2026-11-03（本地开发中，尚未发布）
 
-把 WorkBuddy **原生桌面端**跑进飞牛：桌面新增「WorkBuddy 桌面」图标，点开就是完整桌面客户端（含积分、项目、专家技能连接器）。此后追加 **CDP 投屏**作为默认桌面入口 —— 界面直接嵌进飞牛的 iframe，像原生 App 一样自适应手机；原 noVNC 保留为「VNC 兼容」入口。
+把 WorkBuddy **原生桌面端**跑进飞牛：桌面新增「WorkBuddy 桌面」图标，点开就是完整桌面客户端（含积分、项目、专家技能连接器）。最终默认入口定为**原生 DOM 工作台**——浏览器里是真正的网页控件，输入、复制粘贴、滚动全部原生，任务仍由 NAS 桌面端执行；CDP 投屏降级为「桌面画面」用来看积分/设置等原生面板，noVNC 保留为「VNC 兼容」入口。
 
-### 新增：CDP 投屏（默认桌面入口，端口 6081）
+### 新增：原生 DOM 工作台（默认桌面入口，6081 `/app`）
+
+- **不投像素，只投数据**：`cdp-bridge.js` 用 `Runtime.addBinding` 往 Electron renderer 注入观察脚本，
+  `MutationObserver` 把 `.cr-message-list__content` 里的用户消息（`.cr-self-message`）与
+  WorkBuddy 回复（`.cr-agent__content`）、任务卡片、运行状态（`.cr-agent__completion-status`）
+  结构化回传给桥，浏览器端 `wb-workbench.html` 用真正的 DOM 渲染。
+  中文输入法、复制粘贴、选词、Ctrl/⌘+Enter 发送、每条消息一键复制都是浏览器原生能力，
+  没有任何一帧图片要来回传，也就没有投屏的输入延迟与 IME/剪贴板不通的问题。
+- **发送链路**：`Input.insertText` 写进 Slate 编辑器（`[contenteditable="true"]`），
+  再调用官方 `button.cr-send-button` 上 React fiber 的 `onClick`。
+  实测 `element.click()`、真实鼠标点击、Enter、Ctrl+Enter 都**不会**触发发送，
+  只有 fiber 的 `onClick` 会走完整状态机并新建任务。
+- **为什么不是「把官方网页版套在 NAS 上」**：官方网页版 `workbuddy.cn/app` 是纯云端 SPA，
+  调的是云端 agents API，且没有「连接电脑」模式（只有手机 App / 小程序有）；
+  NAS 8090 是 CLI 网关 `/api/v1/*`，两套协议不同，登录态与积分还在 `workbuddy.cn` 域的
+  Cookie 上，跨域拿不到；把官方前端打包/改写进第三方 fpk 也不合规。
+  桌面端 renderer 又深度耦合 Electron（app.asar 里 249 处 `ipcRenderer`、1359 处 `preload`、
+  大量 PTY / fs 调用），搬不进浏览器。所以壳只能自己写薄的一层，用 CDP 做数据桥。
+- **积分入口**：积分、Buddy 加油站等运营面板仍是桌面端自己的原生窗口，
+  工作台里的「积分 / 桌面画面」按钮会打开 `/cast` 投屏并通过 CDP 展开头像菜单，
+  不假装能在网页里原生复刻。
+- **客户端分流**：工作台连 `/ws?mode=app`，只收发 JSON；投屏页连 `/ws`，
+  桥只给投屏客户端广播 JPEG 帧，工作台不再被画面流拖累。
+
+### 兼容模式：CDP 投屏（6081 `/cast`）
 
 - **为什么不能像 marvis 那样直接把 WB 的 UI 嵌进飞牛**：WB 桌面端是 Electron 应用，
   renderer 依赖 Node / PTY / 本地 daemon，不是纯 Web UI，无法直接 iframe。
@@ -24,8 +48,8 @@
   `$APP_DATA/gui/cdp.port`，桥与看门狗都跟随该文件。避免旧 Electron 子进程
   还占着 9222 时新实例报 `Cannot start http server for devtools`，
   而 Chromium 不会重试、调试端口永久失效的坑。
-- 桌面变成三个图标：**WorkBuddy**（网页版 8090）、
-  **WorkBuddy 桌面**（CDP 投屏 6081）、**WorkBuddy 桌面（VNC）**（noVNC 兼容 6080）。
+- 桌面三个图标：**WorkBuddy**（网页版 8090）、
+  **WorkBuddy 桌面**（原生工作台 6081 `/app`）、**WorkBuddy 桌面（VNC）**（noVNC 兼容 6080）。
 
 ### 修复：看门狗把「有画面」误判成黑屏，每 80 秒重启一次桌面
 

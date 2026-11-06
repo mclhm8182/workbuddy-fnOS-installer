@@ -1,20 +1,24 @@
 #!/usr/bin/env node
 /*
- * cdp-bridge.js — WorkBuddy 桌面端的「原生 App 式」投屏桥
+ * cdp-bridge.js — WorkBuddy 桌面端的网页桥
  * SPDX-License-Identifier: MIT
  *
- * 为什么有这个东西：
- *   noVNC 抓的是整块 X 屏幕（含桌面背景、窗口标题栏、noVNC 自己的工具栏），
- *   手机上体验笨重。而 WorkBuddy 桌面端本质是 Electron —— 渲染进程就是网页。
- *   Chrome DevTools Protocol 可以直接拿到这个网页的 JPEG 帧（Page.startScreencast），
- *   也能把点击/键盘/输入法直接注入进去（Input.dispatch*）。
- *   于是浏览器里只需要一块 canvas：看起来、点起来都像原生 App，
- *   没有 VNC 那一层，也不需要在 NAS 上装任何额外依赖。
+ * 两种前端，共用同一个 CDP 连接：
+ *
+ *  1) /app  原生 DOM 工作台（默认入口，推荐）
+ *     不投像素，只投数据。往 Electron renderer 注入一段观察脚本，
+ *     把对话消息、任务列表、运行状态通过 Runtime binding 推回桥，
+ *     浏览器端用真正的 DOM 渲染 —— 输入法、复制粘贴、选词、滚动
+ *     全是浏览器原生的，没有一帧图片要来回传。
+ *     发消息走 Input.insertText + 点击官方的 button.cr-send-button，
+ *     执行仍发生在 NAS 桌面端（本地文件、专家、项目、账号积分都在）。
+ *
+ *  2) /  CDP 投屏（兼容模式）
+ *     Page.startScreencast 抓 JPEG 帧给 canvas，输入用 Input.dispatch* 回传。
+ *     用于查看积分面板、设置窗口等暂时无法数据化的原生界面。
  *
  * 链路：
  *   浏览器 <--WebSocket :6081/ws--> 本桥 <--WebSocket :9222--> Electron renderer
- *   画面：Page.screencastFrame -> ack -> 二进制帧广播给所有浏览器
- *   输入：浏览器发结构化事件 -> 白名单校验 -> Input.dispatchMouseEvent / Key / insertText
  *
  * 依赖：只用 Node 内置模块（http / crypto / fs）。Node >= 22 提供全局 fetch 与 WebSocket，
  *       WorkBuddy 自带 resources/runtime/node/bin/node 即 v22，无需 npm 安装任何包。
@@ -24,10 +28,9 @@
  *   CDP_PORT_FILE    gui.sh 写入的「实际调试端口」文件；桌面重启换端口时桥会自动跟随
  *   CDP_HTTP_PORT    网页服务端口，默认 6081
  *   CDP_BIND_HOST    监听地址，默认 0.0.0.0
- *   CDP_VIEW         前端 HTML 路径，默认同目录 cdp-view.html
- *   CDP_QUALITY      JPEG 质量，默认 70
- *   CDP_MAX_WIDTH / CDP_MAX_HEIGHT   投屏最大尺寸（不缩放时按原始 CSS 尺寸）
- *   CDP_MAX_FPS      广播上限，默认 20（CDP 本身只在画面变化时发帧）
+ *   CDP_VIEW         投屏页 HTML，默认同目录 cdp-view.html
+ *   CDP_WORKBENCH    工作台 HTML，默认同目录 wb-workbench.html
+ *   CDP_QUALITY / CDP_MAX_WIDTH / CDP_MAX_HEIGHT / CDP_MAX_FPS   投屏画质参数
  */
 'use strict';
 
@@ -43,6 +46,7 @@ const CDP_PORT_FILE = process.env.CDP_PORT_FILE || '';
 const HTTP_PORT = Number(process.env.CDP_HTTP_PORT || 6081);
 const BIND_HOST = process.env.CDP_BIND_HOST || '0.0.0.0';
 const VIEW_FILE = process.env.CDP_VIEW || path.join(__dirname, 'cdp-view.html');
+const WORKBENCH_FILE = process.env.CDP_WORKBENCH || path.join(__dirname, 'wb-workbench.html');
 const QUALITY = Number(process.env.CDP_QUALITY || 70);
 const MAX_W = Number(process.env.CDP_MAX_WIDTH || 1600);
 const MAX_H = Number(process.env.CDP_MAX_HEIGHT || 1000);
@@ -61,6 +65,10 @@ let lastBroadcast = 0;
 let seq = 0;
 const pending = new Map();
 const stats = { frames: 0, sent: 0, bytes: 0, started: Date.now() };
+// 原生工作台的状态缓存：只在上一次签名变化时才广播，避免 3 秒兜底轮询刷屏
+let lastWbSig = '';
+let lastWbState = null;
+let wbInjected = false;
 
 function log(...args) {
   console.log(new Date().toISOString().slice(11, 19), ...args);
@@ -104,6 +112,14 @@ function sendWs(c, opcode, payload) {
 function broadcastText(obj) {
   const buf = Buffer.from(JSON.stringify(obj));
   for (const c of clients) sendWs(c, 0x1, buf);
+}
+
+// 只有投屏页需要 JPEG 帧；工作台走 JSON 数据，不该被画面流拖累。
+// 客户端用 /ws?mode=app 声明自己，未声明的按投屏页处理（兼容旧页面）。
+function castCount() {
+  let n = 0;
+  for (const c of clients) if (c.mode !== 'app') n++;
+  return n;
 }
 
 function feed(c, chunk) {
@@ -175,7 +191,17 @@ function handleMessage(c, opcode, payload) {
   let m;
   try { m = JSON.parse(payload.toString('utf8')); } catch (e) { return; }
   c.alive = Date.now();
+  // 工作台刚连上时先要一份当前状态（哪怕 CDP 还没就绪，也把缓存回给它）
+  if (m.t === 'wbsync') {
+    const snap = lastWbState || { t: 'wbstate', msgs: [], tasks: [], status: '', ready: false };
+    sendWs(c, 0x1, Buffer.from(JSON.stringify(snap)));
+    return;
+  }
   if (!cdpReady) return;   // 桌面端还没起来，输入丢弃即可
+  if (m.t === 'wbsend' || m.t === 'wbtask' || m.t === 'wbnew' || m.t === 'wbmenu') {
+    handleWbCommand(m);
+    return;
+  }
   forwardInput(m);
 }
 
@@ -232,6 +258,194 @@ function forwardInput(m) {
       return;
   }
   cdpSend(method, params);
+}
+
+/* ------------------------------------------------------------ 原生工作台数据通道
+ *
+ * 关键区别：这里不抓画面，只把 renderer 里的**数据**搬出来。
+ * 注入的观察脚本用 Runtime.addBinding 建了一条「页面 -> 桥」的回传通道，
+ * MutationObserver 负责在对话/任务/状态变化时推送结构化 JSON。
+ * 浏览器端因此可以用真正的 DOM 渲染：IME、复制粘贴、选词、滚动全部原生。
+ *
+ * 只依赖 cr-* 这一层组件库 class（不带构建 hash），比内部 SDK 稳定；
+ * 发送消息则走官方的 button.cr-send-button，保证 React 状态机完整走一遍。
+ */
+const WB_INJECT = `
+(function(){
+  if (window.__wbBridgeInstalled) {
+    if (window.__wbBridgeCollect) window.__wbBridgeCollect();
+    return;
+  }
+  window.__wbBridgeInstalled = true;
+  function clean(s){
+    return String(s || '').replace(/[\\u200b\\ufeff]/g, '').replace(/\\r/g, '').trim();
+  }
+  function post(o){
+    try { window.__wbBridgePost(JSON.stringify(o)); } catch (e) {}
+  }
+  function collect(){
+    var root = document.querySelector('.cr-message-list__content');
+    var msgs = [];
+    if (root) {
+      var nodes = root.querySelectorAll('.cr-self-message, .cr-agent__content');
+      for (var i = 0; i < nodes.length; i++) {
+        var n = nodes[i];
+        var t = clean(n.innerText || n.textContent || '');
+        if (!t) continue;
+        msgs.push({
+          role: n.classList.contains('cr-self-message') ? 'user' : 'assistant',
+          text: t.slice(0, 12000)
+        });
+      }
+    }
+    var tasks = [];
+    var seen = {};
+    var cards = document.querySelectorAll('._card_1ufy3_1, .conversation-item');
+    for (var j = 0; j < cards.length && j < 40; j++) {
+      var ct = clean(cards[j].innerText || '').replace(/\\s+/g, ' ');
+      // 两个兜底选择器可能命中同一张卡片的内外层，按文案去重；
+      // i 仍保留原始 DOM 下标，点开任务时用得上
+      if (ct && !seen[ct]) { seen[ct] = 1; tasks.push({ i: j, text: ct.slice(0, 120) }); }
+    }
+    var status = '';
+    var st = document.querySelector('.cr-agent__completion-status');
+    if (st) status = clean(st.innerText || '');
+    var title = '';
+    var th = document.querySelector('.cr-conversation-header__title, .conversation-title');
+    if (th) title = clean(th.innerText || '');
+    var sendBtn = document.querySelector('button.cr-send-button');
+    post({
+      t: 'wbstate', ready: true, msgs: msgs, tasks: tasks, status: status, title: title,
+      welcome: !root, editor: !!document.querySelector('[contenteditable="true"]'),
+      sendEnabled: !!sendBtn && !sendBtn.disabled &&
+        sendBtn.getAttribute('aria-disabled') !== 'true', ts: Date.now()
+    });
+  }
+  var timer = null;
+  var mo = new MutationObserver(function(){
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(collect, 220);
+  });
+  mo.observe(document.body, { childList: true, subtree: true, characterData: true });
+  window.__wbBridgeCollect = collect;
+  collect();
+  // 虚拟列表 / 状态文字变化不一定触发 MutationObserver，兜底轮询
+  setInterval(collect, 3000);
+})();
+`;
+
+// 官方发送按钮把处理函数挂在 React fiber 的 props.onClick 上；
+// 实测 b.click()、真实鼠标点击、Enter、Ctrl+Enter 都不会触发发送，
+// 只有直接调用 fiber onClick 才会走完整的 React 状态机并新建任务。
+// 这是工作台能发消息的关键一步。
+const WB_CLICK_SEND = [
+  '(function(){',
+  "  var b=document.querySelector('button.cr-send-button');",
+  "  if(!b)return 'missing';",
+  "  if(b.disabled || b.getAttribute('aria-disabled')==='true')return 'disabled';",
+  "  var pk=Object.keys(b).filter(function(k){return k.indexOf('__reactProps')===0})[0];",
+  "  if(!pk || typeof b[pk].onClick!=='function')return 'no-handler';",
+  '  try{',
+  "    b[pk].onClick({type:'click',button:0,currentTarget:b,target:b,",
+  '      preventDefault:function(){},stopPropagation:function(){},',
+  "      nativeEvent:new MouseEvent('click',{bubbles:true})});",
+  "    return 'sent';",
+  "  }catch(e){return 'error'}",
+  '})()'
+].join('\n');
+
+async function injectWorkbench() {
+  if (wbInjected || !cdpReady) return;
+  await cdpSend('Runtime.enable', {});
+  await cdpSend('Runtime.addBinding', { name: '__wbBridgePost' });
+  const r = await cdpSend('Runtime.evaluate',
+    { expression: WB_INJECT, returnByValue: false }, true);
+  if (r && r.exceptionDetails) {
+    log('工作台脚本注入异常:', r.exceptionDetails.text || '');
+    return;
+  }
+  wbInjected = true;
+  log('原生工作台观察脚本已注入');
+}
+
+function onWbBinding(payload) {
+  let s;
+  try { s = JSON.parse(payload); } catch (e) { return; }
+  if (!s || s.t !== 'wbstate') return;
+  const sig = JSON.stringify([s.msgs, s.tasks, s.status, s.title,
+                              s.welcome, s.editor, s.sendEnabled]);
+  if (sig === lastWbSig) return;   // 3 秒兜底轮询不该刷屏
+  lastWbSig = sig;
+  lastWbState = s;
+  broadcastText(s);
+}
+
+async function wbEval(expression) {
+  const r = await cdpSend('Runtime.evaluate',
+    { expression, returnByValue: true }, true);
+  return r && r.result && r.result.value;
+}
+
+async function wbSend(text) {
+  if (typeof text !== 'string' || !text.trim()) return;
+  const safe = text.slice(0, 8000);
+  // 先点一下真实输入框（Slate 编辑器需要焦点），再 insertText。
+  // 已实测这条链路能把中文写进 WB 的输入框并正确删除。
+  const pos = await wbEval(
+    "(function(){var e=document.querySelector('[contenteditable=\"true\"]');" +
+    "if(!e)return null;var r=e.getBoundingClientRect();" +
+    "return JSON.stringify({x:Math.round(r.x+r.width/2),y:Math.round(r.y+Math.min(r.height/2,20))})})()");
+  if (!pos) { log('工作台发送失败：当前页面没有输入框'); return; }
+  try {
+    const p = JSON.parse(pos);
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await cdpSend('Input.dispatchMouseEvent', {
+        type, x: p.x, y: p.y, button: 'left',
+        buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1
+      });
+    }
+  } catch (e) { /* 坐标解析失败仍继续尝试 insertText */ }
+  await cdpSend('Input.insertText', { text: safe });
+
+  // React 把输入框内容同步到状态、解除 aria-disabled 需要一点时间，
+  // 轮询到按钮就绪再调用 fiber 上的 onClick（见 WB_CLICK_SEND 注释）
+  for (let i = 0; i < 10; i++) {
+    await new Promise(r => setTimeout(r, 120));
+    const v = await wbEval(WB_CLICK_SEND);
+    if (v === 'sent') {
+      log('工作台已发送消息', safe.length, '字');
+      setTimeout(() => wbEval(
+        '(function(){window.__wbBridgeCollect&&window.__wbBridgeCollect();return 1})()'), 600);
+      return;
+    }
+    if (v === 'missing' || v === 'no-handler' || v === 'error') break;
+  }
+  log('工作台发送失败：发送按钮未就绪或结构已变化');
+}
+
+async function handleWbCommand(m) {
+  switch (m.t) {
+    case 'wbsend':
+      await wbSend(m.text);
+      break;
+    case 'wbtask': {
+      const i = Math.max(0, Math.min(39, parseInt(m.index, 10) || 0));
+      await wbEval("(function(){var a=document.querySelectorAll('._card_1ufy3_1, .conversation-item');" +
+        'var e=a[' + i + '];if(!e)return 0;e.click();return 1})()');
+      break;
+    }
+    case 'wbnew':
+      await wbEval("(function(){var b=[].slice.call(document.querySelectorAll('button'))" +
+        ".filter(function(x){return (x.innerText||'').trim()==='新建任务'})[0];" +
+        "if(!b)return 'none';b.click();return 'ok'})()");
+      break;
+    case 'wbmenu':
+      await wbEval("(function(){var b=document.querySelector('.user-menu-trigger');" +
+        "if(!b)return 'none';b.click();return 'ok'})()");
+      break;
+    default:
+      break;
+  }
 }
 
 /* ------------------------------------------------------------ CDP 侧 */
@@ -300,7 +514,8 @@ async function connectCdp() {
     log('CDP 已连接:', cdpTarget, '|', String(target.url).slice(0, 80));
     broadcastText(statusPayload());
     cdpSend('Page.enable', {});
-    if (clients.size) startScreencast();
+    injectWorkbench().catch(e => log('工作台注入失败:', e.message));
+    if (castCount()) startScreencast();
   };
   ws.onmessage = ev => {
     let m;
@@ -310,10 +525,14 @@ async function connectCdp() {
       pending.delete(m.id);
     }
     if (m.method === 'Page.screencastFrame') onFrame(m.params);
+    if (m.method === 'Runtime.bindingCalled' && m.params &&
+        m.params.name === '__wbBridgePost') onWbBinding(m.params.payload);
   };
   const gone = () => {
     if (cdpWs !== ws) return;
     cdpReady = false; screencastOn = false; cdpWs = null;
+    wbInjected = false; lastWbSig = ''; lastWbState = null;
+    broadcastText({ t: 'wbstate', ready: false, msgs: [], tasks: [], status: '' });
     log('CDP 断开，准备重连');
     broadcastText(statusPayload());
     scheduleReconnect();
@@ -338,14 +557,15 @@ function onFrame(p) {
 
   const now = Date.now();
   if (now - lastBroadcast < 1000 / MAX_FPS) return;
-  if (!clients.size) return;
+  const ncast = castCount();
+  if (!ncast) return;
   lastBroadcast = now;
 
   let buf;
   try { buf = Buffer.from(p.data, 'base64'); } catch (e) { return; }
   stats.sent++;
   stats.bytes += buf.length;
-  for (const c of clients) sendWs(c, 0x2, buf);
+  for (const c of clients) if (c.mode !== 'app') sendWs(c, 0x2, buf);
 }
 
 function startScreencast() {
@@ -360,26 +580,29 @@ function startScreencast() {
 
 function wantScreencast() {
   if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
-  if (cdpReady && clients.size) startScreencast();
+  if (cdpReady && castCount()) startScreencast();
 }
 
 function clientGone(c) {
   if (!clients.delete(c)) return;
   log('客户端断开，剩余', clients.size);
   broadcastText(statusPayload());
-  if (!clients.size && screencastOn) {
+  if (!castCount() && screencastOn) {
     idleTimer = setTimeout(() => {
       idleTimer = null;
-      if (!clients.size && screencastOn) {
+      if (!castCount() && screencastOn) {
         screencastOn = false;
         cdpSend('Page.stopScreencast', {});
-        log('无客户端，暂停投屏');
+        log('无投屏客户端，暂停投屏');
       }
     }, 5000);
   }
 }
 
 function attachClient(socket, head, req) {
+  let mode = 'cast';
+  try { mode = new URL(req.url, 'http://localhost').searchParams.get('mode') || 'cast'; }
+  catch (e) { /* 用默认 */ }
   const accept = crypto.createHash('sha1')
     .update(req.headers['sec-websocket-key'] + WS_GUID).digest('base64');
   socket.write(
@@ -388,7 +611,7 @@ function attachClient(socket, head, req) {
     'Connection: Upgrade\r\n' +
     'Sec-WebSocket-Accept: ' + accept + '\r\n\r\n');
   socket.setNoDelay(true);
-  const c = { socket, buf: Buffer.alloc(0), frag: [], fragOp: 0, alive: Date.now() };
+  const c = { socket, buf: Buffer.alloc(0), frag: [], fragOp: 0, alive: Date.now(), mode: mode };
   clients.add(c);
   if (head && head.length) feed(c, head);
   socket.on('data', d => feed(c, d));
@@ -396,22 +619,31 @@ function attachClient(socket, head, req) {
   socket.on('error', () => clientGone(c));
   sendWs(c, 0x1, Buffer.from(JSON.stringify(statusPayload())));
   if (meta.w) sendWs(c, 0x1, Buffer.from(JSON.stringify({ t: 'meta', w: meta.w, h: meta.h })));
+  if (lastWbState) sendWs(c, 0x1, Buffer.from(JSON.stringify(lastWbState)));
   log('客户端接入，共', clients.size);
   wantScreencast();
 }
 
 /* ------------------------------------------------------------ HTTP */
+function serveHtml(res, file) {
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(500); res.end('html missing: ' + path.basename(file)); return; }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8',
+                         'Cache-Control': 'no-store' });
+    res.end(data);
+  });
+}
+
 const server = http.createServer((req, res) => {
   let pathname;
   try { pathname = new URL(req.url, 'http://localhost').pathname; }
   catch (e) { pathname = '/'; }
-  if (pathname === '/' || pathname === '/index.html') {
-    fs.readFile(VIEW_FILE, (err, data) => {
-      if (err) { res.writeHead(500); res.end('cdp-view.html missing'); return; }
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8',
-                           'Cache-Control': 'no-store' });
-      res.end(data);
-    });
+  if (pathname === '/app' || pathname === '/workbench.html') {
+    serveHtml(res, WORKBENCH_FILE);
+    return;
+  }
+  if (pathname === '/' || pathname === '/index.html' || pathname === '/cast') {
+    serveHtml(res, VIEW_FILE);
     return;
   }
   if (pathname === '/health') {
