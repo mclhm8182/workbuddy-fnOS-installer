@@ -91,6 +91,19 @@ sudo tail -40 /vol1/1000/app_workbuddy/run.log     # service runtime log
 
 **Service gone after reboot**: on fnOS the service is started via `setsid` rather than a systemd unit; just re-run the start command above after a reboot.
 
+## Known limitation: no WBIPC host channel in headless mode
+
+The installer runs the official **headless bundle** (`codebuddy --serve`, port 8090) on the NAS. It is a remote CLI gateway with local file access and **does not include WorkBuddy's Electron main process**.
+
+The desktop client starts a **WBIPC** host service inside the Electron main process (`wbipc/broker-server.ts`, `wbipc/wbipc-service.ts`, ...) and writes its connection info to `~/.workbuddy/wbipc/endpoint.json`. Some skills use the `workbuddy_ipc` module to read that endpoint and ask the host for **account-scoped** capabilities (check-in, points, OAuth, ...). None of that exists in the headless bundle, and no endpoint.json is produced. Consequently:
+
+- Skills that depend on the host channel (e.g. `buddy-quests-helper` and other Buddy rewards / points skills) **cannot run** on the NAS deployment; the usual error is `E_NOT_WORKBUDDY: not running inside WorkBuddy`;
+- Setting `CODEBUDDY_BUILTIN_SKILLS_DIR` and `HOME` only makes the module load — it cannot create the host process. Faking endpoint.json does not work either (there is no broker to connect to, and account credentials are involved).
+
+Use the **desktop client / web app / mobile app** for those actions. This project does not provide a workaround; if the official headless gateway ever exposes a WBIPC host (or an opt-in flag), the installer will follow up.
+
+> The 1.2.7 "WorkBuddy Desktop" entry does launch the Electron client, but it is a separate process with its own HOME, separate from the 8090 gateway where skills run. Keeping the desktop client running just for check-in skills is not worth it.
+
 ## Architecture & size
 
 | | x86_64 | aarch64 |

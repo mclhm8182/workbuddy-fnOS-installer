@@ -91,6 +91,19 @@ sudo tail -40 /vol1/1000/app_workbuddy/run.log     # 服务运行日志
 
 **重启后服务没了**：fnOS 上服务靠 `setsid` 拉起而非 systemd unit，重启后重新执行上面的启动命令即可。
 
+## 已知限制：无头网关不提供 WBIPC 宿主通道
+
+安装器在 NAS 上跑的是官方 **headless bundle**（`codebuddy --serve`，8090 端口），定位是「远程 CLI 网关 + 本地文件能力」，**不包含 WorkBuddy 的 Electron 主进程**。
+
+桌面客户端会在 Electron 主进程里启动一个 **WBIPC** 宿主服务（`wbipc/broker-server.ts`、`wbipc/wbipc-service.ts` 等），并把连接信息写入 `~/.workbuddy/wbipc/endpoint.json`；一部分技能通过 `workbuddy_ipc` 模块读这个文件，向宿主请求**带账号态**的能力（签到、积分、OAuth 等）。无头网关里没有这套实现，也不会生成 endpoint.json。因此：
+
+- 依赖宿主通道的技能（`buddy-quests-helper` 等 Buddy 加油站 / 积分运营类）在 NAS 部署上**无法运行**，典型报错是 `E_NOT_WORKBUDDY: not running inside WorkBuddy`；
+- 手动设置 `CODEBUDDY_BUILTIN_SKILLS_DIR`、`HOME` 只能让模块加载成功，补不出宿主进程；伪造 endpoint.json 也不可行（没有 broker 可连，且涉及账号凭据）。
+
+这类操作请改用**桌面客户端 / 网页版 / 手机 App**。本项目不提供绕过方案；若官方日后在 headless 网关中开放 WBIPC 宿主或提供可选开关，安装器会跟进适配。
+
+> 1.2.7 的「WorkBuddy 桌面」入口确实会启动 Electron 桌面端，但它与 8090 网关是两套独立进程、各自不同的 HOME，技能默认仍跑在网关侧。为了让签到类技能常驻桌面端并不划算。
+
 ## 架构与体积
 
 | | x86_64 | aarch64 |

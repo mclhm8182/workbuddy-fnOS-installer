@@ -168,6 +168,16 @@
 - 沿用 1.2.6 的 web-ui 补齐、目录冲突修复、函数提取，以及 1.2.5 的
   bundle 兼容修复、`setsid` 启动修正与 `build.sh` 的 `curl --retry 2` 笔误修正。
 
+### 文档：补上 headless 网关的能力边界（回应 Issue #5）
+
+中英文 README 新增「已知限制」章节：NAS 上跑的是官方 headless bundle
+（`codebuddy --serve`），不含 Electron 主进程，因此不会启动 WBIPC 宿主服务、
+也不会生成 `~/.workbuddy/wbipc/endpoint.json`。依赖宿主通道的技能
+（`buddy-quests-helper` 等签到 / 积分运营类）会报
+`E_NOT_WORKBUDDY: not running inside WorkBuddy`，这不是环境变量或技能部署问题，
+补 `CODEBUDDY_BUILTIN_SKILLS_DIR` / `HOME` 也无效。这类操作请用桌面端 / 网页版 / 手机 App。
+本项目不提供绕过方案，等官方在 headless 网关开放 WBIPC 宿主再跟进。
+
 ## 1.2.6 — 2026-11-03
 
 修复 WorkBuddy 5.6.x 装好后**网页端只有一段 API 文档占位页**、点不动的问题。
