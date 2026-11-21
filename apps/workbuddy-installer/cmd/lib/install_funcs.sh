@@ -251,9 +251,10 @@ exec "\$APPDIR/resources/app.asar.unpacked/cli/bin/codebuddy" \\
 EOS
     chmod +x "$_dir/start.sh" || return 1
 
-    # 默认不启用密码（开箱即用）；仅在尚未设置时写入，避免覆盖用户已切换的密码模式
+    # 默认按 DEFAULT_AUTH_MODE（password：桌面免密/浏览器要密码）写入；
+    # 仅在尚未设置时写入，避免覆盖用户已切换的认证模式。
     if [ ! -s "$_dir/AUTH_MODE" ]; then
-        printf 'none\n' >"$_dir/AUTH_MODE"
+        printf '%s\n' "${DEFAULT_AUTH_MODE:-password}" >"$_dir/AUTH_MODE"
     fi
 
     # --- 生成开机自启用的包装脚本 ---
@@ -341,14 +342,15 @@ _ensure_web_ui() {
 
 # 确保认证相关文件存在
 #
-# 默认 AUTH_MODE=none（无需密码，打开即用）。
-# 用户可随时改为 password 以启用访问认证：
-#     echo password > /vol1/1000/app_workbuddy/AUTH_MODE
-#     cat /vol1/1000/app_workbuddy/ACCESS_PASS
+# 默认 AUTH_MODE=password：桌面图标免密直入、浏览器直接访问要登录
+# （见 common.sh 的 DEFAULT_AUTH_MODE 说明）。用户可随时切换：
+#     echo none > /vol1/1000/app_workbuddy/AUTH_MODE     # 完全免密
+#     echo password > /vol1/1000/app_workbuddy/AUTH_MODE # 恢复默认
+#     cat /vol1/1000/app_workbuddy/ACCESS_PASS            # 查看浏览器登录密码
 _ensure_auth_files() {
     _dir="$1"
-    # 认证模式：默认 none
-    [ -f "$_dir/AUTH_MODE" ] || printf 'none\n' >"$_dir/AUTH_MODE"
+    # 认证模式：仅在文件不存在时写入默认值，不覆盖既有设置
+    [ -f "$_dir/AUTH_MODE" ] || printf '%s\n' "${DEFAULT_AUTH_MODE:-password}" >"$_dir/AUTH_MODE"
 
     # 若已启用密码但密码文件缺失，补生成一个
     if [ "$(cat "$_dir/AUTH_MODE" 2>/dev/null || echo none)" = "password" ]; then

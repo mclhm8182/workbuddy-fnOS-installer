@@ -46,23 +46,28 @@ sha256sum fnwb.workbuddy_1.2.6_x86.fpk
 2. 上传对应架构的 fpk，确认安装位置为「系统分区」。
 3. 装完后桌面出现 WorkBuddy 图标，点击访问。
 
-安装过程无需任何输入。**默认不需要密码**，点桌面图标直接进。
+安装过程无需任何输入。
 
 ## 访问与登录
 
-**默认不需要密码**（`AUTH_MODE=none`），局域网 / Tailnet 内设备直接可用。
+**默认：桌面点开免密，浏览器访问要密码**（`AUTH_MODE=password`）。
 
-如需密码，改 `AUTH_MODE` 并重启：
+- **从飞牛桌面点 WorkBuddy 图标**：图标 URL 自动带上访问密码，网关据此写入登录 Cookie，**免密直接进入**。
+- **在浏览器手动输入 `http://<NAS地址>:8090`**：会被网关要求登录，需在页面上输入访问密码。密码就是桌面图标免密用的那一个。
+
+查看 / 切换认证模式（改完需重启应用）：
 
 ```bash
-sudo sh -c 'echo password > /vol1/1000/app_workbuddy/AUTH_MODE'   # 启用
-sudo cat /vol1/1000/app_workbuddy/ACCESS_PASS                    # 查看密码
-sudo sh -c 'echo none > /vol1/1000/app_workbuddy/AUTH_MODE'      # 关闭
+sudo cat /vol1/1000/app_workbuddy/ACCESS_PASS                     # 查看浏览器登录密码
+sudo sh -c 'echo none > /vol1/1000/app_workbuddy/AUTH_MODE'       # 改成完全免密（局域网随便开）
+sudo sh -c 'echo password > /vol1/1000/app_workbuddy/AUTH_MODE'   # 恢复默认（桌面免密/浏览器要密码）
 sudo pkill -f 'app_workbuddy.*codebuddy'
 sudo sh -c 'cd /vol1/1000/app_workbuddy && setsid ./start.sh > run.log 2>&1 < /dev/null &'
 ```
 
-> **安全提醒**：未启用密码时，局域网 / Tailnet 内任何设备都能直接使用你的 WorkBuddy（含读写文件、消耗 AI 额度）。若 NAS 暴露到不可信网络（端口转发、公网 IP），请务必启用密码。
+> 说明：`AUTH_MODE` 文件已存在时不会被安装器覆盖——升级不会重置你选过的模式，只有全新安装才写入默认值 `password`。
+>
+> **安全提醒**：切成 `none` 后，局域网 / Tailnet 内任何设备都能直接使用你的 WorkBuddy（含读写文件、消耗 AI 额度）。默认保持 `password` 可防止"浏览器随手输地址就用"。
 
 **登录与历史**：打开后点击登录，用手机 App 扫码绑定 CodeBuddy 账号即可。绑定后对话历史随账号持久化，**跨窗口 / 设备不丢失**。该登录不依赖公网回跳，NAS 能出网即可完成。
 

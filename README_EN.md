@@ -46,23 +46,28 @@ See [CHANGELOG.md](CHANGELOG.md) for the full list.
 2. Upload the fpk for your architecture, and confirm the install location is the **system partition**.
 3. After install, a WorkBuddy icon appears on the desktop — click it to open.
 
-No input is required during install. **No password is needed by default** — just click the desktop icon.
+No input is required during install.
 
 ## Access & login
 
-**No password is required by default** (`AUTH_MODE=none`), so any device on your LAN / Tailnet can use it directly.
+**Default: no password when opened from the fnOS desktop, password required in a browser** (`AUTH_MODE=password`).
 
-To enable a password, change `AUTH_MODE` and restart:
+- **Clicking the WorkBuddy icon on the fnOS desktop**: the desktop icon URL carries the access password automatically; the gateway sets a login cookie from it, so you go straight in **without typing a password**.
+- **Typing `http://<NAS-IP>:8090` in a browser**: the gateway asks you to log in with the access password (the same one the desktop icon uses silently).
+
+View / switch the auth mode (restart the app after changing):
 
 ```bash
-sudo sh -c 'echo password > /vol1/1000/app_workbuddy/AUTH_MODE'   # enable
-sudo cat /vol1/1000/app_workbuddy/ACCESS_PASS                    # view password
-sudo sh -c 'echo none > /vol1/1000/app_workbuddy/AUTH_MODE'      # disable
+sudo cat /vol1/1000/app_workbuddy/ACCESS_PASS                     # view browser login password
+sudo sh -c 'echo none > /vol1/1000/app_workbuddy/AUTH_MODE'       # fully passwordless
+sudo sh -c 'echo password > /vol1/1000/app_workbuddy/AUTH_MODE'   # restore default
 sudo pkill -f 'app_workbuddy.*codebuddy'
 sudo sh -c 'cd /vol1/1000/app_workbuddy && setsid ./start.sh > run.log 2>&1 < /dev/null &'
 ```
 
-> **Security note**: without a password, any device on your LAN / Tailnet can use your WorkBuddy directly (including reading/writing files and consuming your AI quota). If your NAS is exposed to an untrusted network (port forwarding, public IP), enable the password.
+> Note: an existing `AUTH_MODE` file is never overwritten — upgrades keep your choice; only fresh installs write the default `password`.
+>
+> **Security note**: once set to `none`, any device on your LAN / Tailnet can use your WorkBuddy directly (including reading/writing files and consuming your AI quota). Keeping the default `password` prevents "just type the address and use it".
 
 **Login & history**: open the app, click login, and scan the QR with the mobile App to bind your CodeBuddy account. After binding, chat history persists with your account and **is not lost across windows / devices**. This login does not depend on a public-IP callback — it completes as long as the NAS has outbound access.
 

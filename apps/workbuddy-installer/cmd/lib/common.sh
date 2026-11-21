@@ -34,6 +34,19 @@ LOG_FILE="${TRIM_TEMP_LOGFILE:-/tmp/workbuddy-installer.log}"
 # 服务端口，与 app/ui/config 中的 port 保持一致
 APP_PORT="8090"
 
+# ---------------------------------------------------------------- 认证默认模式
+#
+# password（默认）：浏览器直接访问 8090 会被网关要求登录（无 gateway_session
+#   cookie 时前端 API 调用被拒，只剩静态壳）；而桌面图标 URL 由
+#   _write_desktop_entry 自动拼上 ?password=<ACCESS_PASS>，网关据此下发
+#   gateway_session cookie 并 302 回首页，所以从飞牛桌面点图标是免密的。
+#   既防"浏览器随手输入地址就能用"，又不牺牲桌面点开即用的体验。
+# none：完全免密，局域网/Tailnet 内任何人可直接访问（旧默认，安全性低）。
+#
+# 只在 AUTH_MODE 文件**不存在**时写入该默认值，不覆盖已装用户的既有选择。
+# 用户随时可改：echo none > $APP_DATA/AUTH_MODE 后重启应用即回到免密。
+DEFAULT_AUTH_MODE="password"
+
 # ---------------------------------------------------------------- 下载源
 #
 # 官方更新接口（腾讯自有CDN），动态返回最新版地址。
