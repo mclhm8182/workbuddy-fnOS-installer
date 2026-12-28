@@ -550,6 +550,38 @@ EOC
 WHERE service_name IN ('${APP_ID}.desktop','${APP_ID}.vnc')\"" 2>/dev/null | tr -dc '0-9')
         [ -n "$_pruned" ] && [ "$_pruned" != "0" ] && \
             log "已清理 app_service 中 ${_pruned} 条旧桌面入口（.desktop/.vnc）"
+
+        # 桌面图标打开时用的是 app_service 里 main 的 url，不是 ui/config。
+        # 开启密码后若这条记录还停在 http://${host}:8090/（无 ?password=），
+        # 用户从飞牛桌面点开就会被要求输密码 —— 与「桌面免密直入」不符。
+        # 老用户升级时 fnOS 不会主动重写这条记录，安装器每次装/升级都要同步。
+        _sqlf="${TMPDIR:-/tmp}/workbuddy-service-url-$$.sql"
+        if [ -n "$_pw" ]; then
+            _desktop_url="http://\${host}:${APP_PORT}/?password=${_pw}"
+        else
+            _desktop_url="http://\${host}:${APP_PORT}/"
+        fi
+        cat >"$_sqlf" <<EOSQL
+UPDATE app_service SET url='${_desktop_url}', default_url='${_desktop_url}'
+WHERE service_name='${APP_ID}.main';
+EOSQL
+        su - postgres -c "psql -d appcenter -f $_sqlf" >/dev/null 2>&1 || true
+        rm -f "$_sqlf"
+        log "已同步 app_service 中 ${APP_ID}.main 的桌面入口 URL"
+
+        # 飞牛桌面图标的**权威来源**其实是 trim_sac 库：
+        #   entry             —— 所有应用入口，is_display 决定是否在桌面出现
+        #   user_desktop_entry —— 用户自定义桌面布局，is_deleted 决定单项显隐
+        # 前端走 appcgi.sac.entry.v1.* 接口（getUserDesktop / delUserDesktopEntry）。
+        # 旧版写进去的 .desktop 入口在这两个表里会一直留着，光改 appcenter / ui/config
+        # 清不掉桌面上的「WorkBuddy 桌面」图标。这里按专属 service_name 精确处理。
+        su - postgres -c "psql -d trim_sac -tAc \"UPDATE entry SET is_display=false \
+WHERE service_name IN ('${APP_ID}.desktop','${APP_ID}.vnc')\"" >/dev/null 2>&1 || true
+        su - postgres -c "psql -d trim_sac -tAc \"UPDATE user_desktop_entry SET is_deleted=true \
+WHERE service_name IN ('${APP_ID}.desktop','${APP_ID}.vnc')\"" >/dev/null 2>&1 || true
+        su - postgres -c "psql -d trim_sac -tAc \"UPDATE user_desktop_entry SET is_deleted=false \
+WHERE service_name='${APP_ID}.main'\"" >/dev/null 2>&1 || true
+        log "已清理 trim_sac 中的多余桌面入口，并保留 ${APP_ID}.main"
     fi
     return 0
 }
