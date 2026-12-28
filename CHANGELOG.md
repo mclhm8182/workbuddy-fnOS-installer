@@ -1,5 +1,46 @@
 # Changelog
 
+## 1.2.9 — 2026-12-28（本地测试中，尚未发布）
+
+### 修复：升级到官方 5.11.8 后「打开就报 Host not allowed」
+
+用户从应用中心启用后打开 WorkBuddy，页面直接返回
+`{"error":"Host not allowed","hint":"DNS rebinding protection: ..."}`。
+
+- 新版 `codebuddy-lite-wb.mjs` 新增 `HostValidation`：允许列表为
+  `localhost` / `127.0.0.1` / `::1`（含带端口形式）+ `getLocalNetworkIP()` 的本机 IP
+  + 官方隧道 URL 的 host，**没有可注入自定义域名的配置项**。
+  `isValidHost()` 另外放行 IP 字面量，其余一律 403。
+- fnOS 桌面图标是 iframe，Host 头等于用户访问飞牛门户用的域名 / 主机名
+  （FN Connect、Tailscale MagicDNS、自定义域名等），不是 IP 字面量 → 必被拦。
+  5.6.2 时代没有这层中间件，属于**升级后的回归**。
+- 官方只提供 `CODEBUDDY_DISABLE_HOST_VALIDATION=1`。生成的 `start.sh` 现在默认导出它，
+  并支持 `instance.conf` 里 `HOST_VALIDATION=1`（或环境变量 `WORKBUDDY_HOST_VALIDATION=1`）
+  恢复保护。网关自身 `AUTH_MODE=password` / 扫码登录鉴权不受影响
+  （实测无 cookie 直访 `/api/v1/status` 仍为 403）。
+
+### 桌面只保留「WorkBuddy」一个图标
+
+- `_write_desktop_entry` 恒按「无 GUI」写出，每次安装/升级重写 `ui/config` 时
+  自动清掉旧版残留的 `.desktop`（6081 原生 DOM 工作台）与 `.vnc`（6080 noVNC）。
+- `_deploy_gui_assets` 不再落 `gui.enabled` 标记：开头停旧栈并清标记，
+  **结尾再清一次**（因为 `gui.sh prepare` 内部的 `gui_prepare()` 会无条件写该标记），
+  `install_callback` 与 `cmd/main start` 因此都不会拉起 Electron 栈。
+  GUI 资产仍随包部署，便于日后恢复；顺带避免无 GPU 软渲染空转发热（issue #1）。
+
+### 两台 fnOS 实机验证（结果保留）
+
+x86_64 `100.66.1.1` 与 aarch64 `100.66.1.2` 均重新跑过完整安装钩子到 1.2.9：
+
+| 检查 | 结果 |
+| --- | --- |
+| 自定义域名 Host 访问 8090 | HTTP 200（修复前是 Host not allowed） |
+| IP 访问 8090 | HTTP 200 |
+| 无 cookie 直访 `/api/v1/status` | HTTP 403（认证仍生效） |
+| 桌面入口 | 仅 `fnwb.workbuddy.main` |
+| `gui.enabled` / 6080/6081/5901/9222 | 已删 / 全无监听 |
+| 网关进程 | 各 1 个 |
+
 ## 1.2.8 — 2026-12-28（本地测试中，尚未发布）
 
 ### 官方 5.11.8 适配验证

@@ -24,6 +24,14 @@ sha256sum fnwb.workbuddy_1.2.6_x86.fpk
 
 应用详情显示 `v1.2`，应用内显示完整版本 `v1.2.6`。各版本更新说明见 [GitHub Releases](https://github.com/mclhm8182/workbuddy-fnOS-installer/releases/latest) 附带的说明。
 
+## 1.2.9 更新了什么（尚未发布，本地试用中）
+
+**桌面只保留一个「WorkBuddy」图标**。之前「WorkBuddy 桌面」（6081 原生 DOM 工作台）和「WorkBuddy 桌面（VNC）」（6080）是把完整版 WorkBuddy 移植进飞牛的调试实验，现已暂时下线：资产仍随包部署方便日后恢复，但不再写 `gui.enabled` 标记，Electron 桌面栈不会被拉起（也避免了无 GPU 软渲染空转发热）。下面 1.2.7 章节里对三个图标的描述仅作历史记录。
+
+**修掉升级到官方 5.11.8 后「打开就报 Host not allowed」**。新版网关加了 DNS rebinding 保护，只允许 `localhost`、本机局域网 IP 和官方隧道 URL；fnOS 桌面图标是 iframe，Host 取决于你访问飞牛门户用的域名/主机名，不是 IP 字面量，于是被 403 拦成 `{"error":"Host not allowed"}`。官方没有 `allowedHosts` 配置项，只有 `CODEBUDDY_DISABLE_HOST_VALIDATION=1`，安装器生成的 `start.sh` 现在默认带上它；网关自身的 `AUTH_MODE` 密码 / 扫码登录鉴权不受影响。若你只用 IP 访问、想恢复这层保护，在 `/vol1/1000/app_workbuddy/instance.conf` 写 `HOST_VALIDATION=1` 后重启应用即可。
+
+另外沿用 1.2.8 的安装期配置、端口自动避让、HTTP 200 就绪判据，并已在 x86_64 与 aarch64 两台 fnOS 上完整覆盖升级到官方 `5.11.8.45417984` 验证。
+
 ## 1.2.7 更新了什么（尚未发布，本地试用中）
 
 把 WorkBuddy **原生桌面端**跑进飞牛，并给它配了一个**原生 DOM 工作台**作为默认入口：点「WorkBuddy 桌面」，浏览器里是真正的网页控件——输入框用系统输入法、能直接复制粘贴和选词、滚动零延迟，任务仍由 NAS 上的桌面端执行，本地文件、专家、项目、账号积分都在。CDP 投屏降级成「桌面画面」（查看积分面板、设置窗口等仍是桌面端原生窗口的界面），noVNC 保留作最兜底的「WorkBuddy 桌面（VNC）」。
@@ -133,7 +141,9 @@ sudo tail -40 /var/log/apps/fnwb.workbuddy.log     # 应用日志
 sudo tail -40 /vol1/1000/app_workbuddy/run.log     # 服务运行日志
 ```
 
-**“8090 端口被占用”**：停掉占用进程，或改 `cmd/lib/common.sh` 的 `APP_PORT` 与 `manifest` 的 `service_port`。
+**打开报 `{"error":"Host not allowed"}`**：官方 5.11.8+ 网关的 DNS rebinding 保护，只放行 IP / `localhost` 访问；用域名或主机名打开飞牛桌面时会命中。1.2.9 起安装器已在 `start.sh` 里设 `CODEBUDDY_DISABLE_HOST_VALIDATION=1`，重新安装或重启应用即可恢复。手工排查：`grep CODEBUDDY_DISABLE_HOST_VALIDATION /vol1/1000/app_workbuddy/start.sh`。
+
+**“8090 端口被占用”**：停掉占用进程，或在 `instance.conf` 里改 `PORT`（安装器会自动避开被占用的端口）。
 
 **“系统缺少 ar”**：安装器有两条解包路径 —— 有 `ar` 时只取官方包前缀约 96MB；没有 `ar`（fnOS 精简系统默认不装 `binutils`）时自动改用 `dpkg-deb` 解完整包（多下约 330MB）。两条路径最终校验一致（895 个文件 + `index.html`）。若两条都不可用才会退化为占位页，此时 `apt-get install -y binutils` 后重装一次即可。
 

@@ -13,7 +13,7 @@
 #   「未找到桌面入口配置目录，跳过」就是它），所以那次写入必然失败。
 #   install_callback 在安装完成后执行，此时目录已就绪。
 #
-# 同时：桌面 GUI（noVNC）模式启用时，额外写一个「WorkBuddy 桌面」入口。
+# 1.2.8 起只写「WorkBuddy」一个入口（桌面 GUI 实验入口暂时下线）。
 
 CMD_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -31,8 +31,8 @@ GUI_ON=0
 step "配置桌面入口"
 _ensure_auth_files "$APP_DATA"
 if _write_desktop_entry "$APP_DATA" "$GUI_ON"; then
-    ok "桌面入口已配置"
-    [ "$GUI_ON" = "1" ] && hint "桌面将出现三个图标：WorkBuddy（网页版）、WorkBuddy 桌面（CDP 原生投屏）、WorkBuddy 桌面（VNC 兼容）"
+    ok "桌面入口已配置（仅 WorkBuddy）"
+    hint "旧的「WorkBuddy 桌面」「WorkBuddy 桌面（VNC）」入口已清除"
 else
     warn "桌面入口配置未写入；若图标不出现，可手动编辑 $APP_DIR/ui/config"
 fi

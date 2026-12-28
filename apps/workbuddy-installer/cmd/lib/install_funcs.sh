@@ -117,6 +117,27 @@ PORT="\${WORKBUDDY_PORT:-\$(_inst_get PORT)}"
 PORT="\${PORT:-8090}"
 export PORT
 
+# ---------------------------------------------------------------------
+# 新版网关（5.11.8+）的 DNS rebinding 保护
+#
+# 网关新增 HostValidation：allowedHosts 只有 localhost / 127.0.0.1 / ::1、
+# 本机局域网 IP、以及官方隧道 URL，没有可注入自定义域名的配置项。
+# fnOS 桌面图标是 iframe，Host 取决于用户访问飞牛门户用的地址
+# （域名、FN Connect、Tailscale MagicDNS、主机名都不是 IP 字面量），
+# 于是打开就是 {"error":"Host not allowed"}，5.6.2 时代没有这层限制。
+#
+# 官方只提供 CODEBUDDY_DISABLE_HOST_VALIDATION=1 关闭该保护；
+# 网关自身仍有 AUTH_MODE 密码 / 扫码登录鉴权，不必因标题里的 "Host" 误以为认证失效。
+# 若只用 IP 访问并想恢复这层保护：在 instance.conf 写 HOST_VALIDATION=1。
+HOST_VALIDATION="\${WORKBUDDY_HOST_VALIDATION:-\$(_inst_get HOST_VALIDATION)}"
+if [ "\$HOST_VALIDATION" = "1" ]; then
+    unset CODEBUDDY_DISABLE_HOST_VALIDATION
+    echo "WorkBuddy: Host 校验保持开启（仅 IP / localhost 可访问）"
+else
+    export CODEBUDDY_DISABLE_HOST_VALIDATION=1
+    echo "WorkBuddy: 已关闭网关 Host 校验，允许 fnOS 域名/主机名访问"
+fi
+
 _WANT="\${WORKBUDDY_WORKSPACE:-\$(_inst_get WORKSPACE)}"
 [ -n "\$_WANT" ] || _WANT="\$(head -1 "\$BASE/WORKSPACE_DIR" 2>/dev/null)"
 [ -n "\$_WANT" ] || _WANT="\$BASE/home/workspace"
@@ -399,7 +420,12 @@ _ensure_auth_files() {
 _write_desktop_entry() {
     _datadir="$1"
     # $2 = 是否写 GUI 入口（GUI 部署成功时为 1）
-    _with_gui="${2:-0}"
+    #
+    # 1.2.8 起桌面 GUI 是早先「把完整版 WorkBuddy 移植进飞牛」的调试实验，
+    # 已按用户要求暂时下线：桌面上只应有「WorkBuddy」一个图标。
+    # 保留参数兼容调用处，但恒按「无 GUI」写出，这样每次安装/升级重写
+    # ui/config 时会自动清掉旧版残留的 .desktop / .vnc 两个入口。
+    _with_gui=0
 
     # 无密码模式（默认）：url 不带参数，打开即用
     if [ "$(cat "$_datadir/AUTH_MODE" 2>/dev/null || echo none)" != "password" ]; then
@@ -512,9 +538,8 @@ $_datadir/ui/config
     }
 }
 EOC
-    log "已写入桌面入口配置：$_target"
+    log "已写入桌面入口配置：$_target（仅 ${APP_ID}.main）"
     log "url 含网关密码，已带 control.accessPerm"
-    [ "$_with_gui" = "1" ] && log "已包含「WorkBuddy 桌面」(CDP :6081) 与「WorkBuddy 桌面（VNC）」(兼容 :6080)"
     return 0
 }
 
@@ -536,6 +561,16 @@ _deploy_gui_assets() {
     _cmddir="$1"
     _datadir="$2"
     GUI_ENABLED=0
+
+    # 1.2.8：桌面 GUI（把完整版 WorkBuddy 移植进飞牛的调试实验）暂时下线。
+    # 资产仍随包部署以方便日后恢复，但不再写 gui.enabled 标记 ——
+    # install_callback / cmd/main start 都靠这个标记决定是否拉起 Electron 栈。
+    # 顺带停掉旧栈并清掉上一版留下的标记，避免升级后桌面又冒出两个图标、
+    # 以及无 GPU 软渲染空转发热（issue #1）。
+    rm -f "$_datadir/gui/gui.enabled" 2>/dev/null || true
+    if [ -x "$_datadir/gui.sh" ]; then
+        GUI_LIB_ONLY=0 bash "$_datadir/gui.sh" stop >/dev/null 2>&1 || true
+    fi
 
     if ! gui_supported; then
         step "跳过桌面 GUI 模式"
@@ -573,8 +608,8 @@ _deploy_gui_assets() {
         chmod +x "$_datadir/gui.sh" 2>/dev/null || true
         if GUI_LIB_ONLY=0 bash "$_datadir/gui.sh" prepare >/dev/null 2>&1; then
             GUI_ENABLED=1
-            printf 'enabled\n' >"$_datadir/gui/gui.enabled" 2>/dev/null || true
-            ok "桌面 GUI 已部署（CDP 投屏 6081 / noVNC 兼容 6080）"
+            # 不写 gui.enabled：实验入口已下线，桌面只保留「WorkBuddy」一个图标
+            ok "桌面 GUI 资产已部署（当前不启用）"
             if [ -f "$_datadir/vendor/cdp/cdp-bridge.js" ] && \
                [ -f "$_datadir/vendor/cdp/cdp-view.html" ] && \
                [ -f "$_datadir/vendor/cdp/wb-workbench.html" ]; then
@@ -588,5 +623,8 @@ _deploy_gui_assets() {
     else
         warn "noVNC 资源缺失，桌面 GUI 不可用"
     fi
+    # gui.sh prepare 内部会无条件写 gui.enabled（见 gui.sh 的 gui_prepare），
+    # 所以必须在部署完之后再清一次，否则实验入口又会被 install_callback 拉起。
+    rm -f "$_datadir/gui/gui.enabled" 2>/dev/null || true
     return 0
 }

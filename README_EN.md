@@ -24,6 +24,12 @@ sha256sum fnwb.workbuddy_1.2.6_x86.fpk
 
 The App Center shows `v1.2`; inside the app the full version `v1.2.6` is displayed. Release notes for each version are in the [GitHub Releases](https://github.com/mclhm8182/workbuddy-fnOS-installer/releases/latest) description.
 
+## What's new in 1.2.9 (not released yet, in local testing)
+
+**Only one "WorkBuddy" desktop icon remains.** The "WorkBuddy 桌面" (6081 native DOM workbench) and "WorkBuddy 桌面（VNC）" (6080) entries were part of an experiment to port the full desktop client into fnOS and are now temporarily retired. Assets are still shipped for easy restoration, but the `gui.enabled` marker is no longer written, so the Electron stack never starts (which also avoids the no-GPU software-rendering CPU burn). The three-icon description in the 1.2.7 section below is historical.
+
+**Fixed "Host not allowed" after upgrading to official 5.11.8.** The new gateway adds DNS rebinding protection that only permits `localhost`, the machine's LAN IP and the official tunnel URL. The fnOS desktop icon is an iframe whose Host header is whatever domain/hostname you used to reach the fnOS portal — not an IP literal — so it was rejected with a 403. The official build has no `allowedHosts` config, only `CODEBUDDY_DISABLE_HOST_VALIDATION=1`, which the generated `start.sh` now sets by default; `AUTH_MODE` password / QR login authentication is unaffected. To restore the protection (IP-only access), add `HOST_VALIDATION=1` to `instance.conf` and restart the app.
+
 ## What's new in 1.2.7 (not released yet, in local testing)
 
 WorkBuddy's **native desktop client** now runs on fnOS, with a **native DOM workbench** as the default desktop entry: clicking "WorkBuddy 桌面" gives you real web controls — system IME, copy/paste, text selection, zero-lag scrolling — while tasks still execute on the NAS desktop client, so local files, experts, projects and account credits all stay available. CDP screencasting is now the "desktop view" for native-only panels (credits, settings), and noVNC remains as the last fallback.
