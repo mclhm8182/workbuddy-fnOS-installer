@@ -149,9 +149,14 @@ for PLAT in $PLATFORMS; do
 
     # 按平台改写 manifest 的 platform 字段（fnpack 依此决定产物后缀）
     sed -i.bak "s/^platform *=.*/platform = ${PLAT}/" "$WORK/${APP_NAME}/manifest"
+    # 版本号也要同步：fnOS 靠 manifest.version 判断是否升级，
+    # 不改的话换了新的 APP_VERSION 仍会被当成同版本而跳过 install_init。
+    sed -i.bak "s/^version *=.*/version = ${APP_VERSION}/" "$WORK/${APP_NAME}/manifest"
     rm -f "$WORK/${APP_NAME}/manifest.bak"
     grep -q "^platform *= *${PLAT}$" "$WORK/${APP_NAME}/manifest" \
         || die "manifest 的 platform 字段改写失败"
+    grep -q "^version *= *${APP_VERSION}$" "$WORK/${APP_NAME}/manifest" \
+        || die "manifest 的 version 字段改写失败"
 
     # 把安装器版本注入 install_init（保持与 APP_VERSION 一致），
     # 用于“仅升级安装器、本体版本未变”时判断是否需要刷新启动脚本。

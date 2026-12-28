@@ -82,6 +82,7 @@ _is_our_install() {
             case "$_e" in
                 home|home-desktop|tmp|opt|usr|etc|lib|bin|sbin|share|var|resources|\
                 gui|vendor|run.log|service.log|service.pid|\
+                instance.conf|WORKSPACE_DIR|\
                 AUTH_MODE|ACCESS_PASS|start.sh|login_runner.sh|run.sh|\
                 .installed_version|.installer_version|.gateway_pass) ;;
                 *) _unknown="$_unknown $_e" ;;
@@ -120,6 +121,117 @@ ARCH=$(detect_arch)
 log "deb 架构: $ARCH"
 
 check_deps dpkg awk sed grep df
+
+# ---------------------------------------------------------------- 安装前配置
+#
+# fnOS 应用中心是**非交互安装**（没有输入框），所以「安装时指定」用预置文件：
+#   /vol1/1000/app_workbuddy.install.conf   ← 推荐
+#   /tmp/app_workbuddy.install.conf
+#   $WORKBUDDY_INSTALL_CONF 指定的路径
+# 内容：WORKSPACE=/vol1/1000/myproject / PORT=8092
+# 解析结果写入 $APP_DATA/instance.conf，重装与升级都不覆盖。
+# 也支持环境变量 WORKBUDDY_WORKSPACE / WORKBUDDY_PORT（优先级最高）。
+
+INSTALL_PRESET=""
+for _c in "${WORKBUDDY_INSTALL_CONF:-}" \
+          "$(dirname "$APP_DATA")/app_workbuddy.install.conf" \
+          "/vol1/1000/app_workbuddy.install.conf" \
+          "/tmp/app_workbuddy.install.conf"; do
+    [ -n "$_c" ] && [ -f "$_c" ] && { INSTALL_PRESET="$_c"; break; }
+done
+
+conf_get() {
+    _key="$1"; _file="${2:-}"
+    [ -n "$_file" ] && [ -r "$_file" ] || return 1
+    sed -n "s/^[[:space:]]*${_key}[[:space:]]*=[[:space:]]*//p" "$_file" 2>/dev/null \
+        | head -1 | sed 's/[[:space:]]*$//'
+}
+
+[ -n "$INSTALL_PRESET" ] && info "读取安装预置文件：$INSTALL_PRESET"
+
+DESIRED_WS="${WORKBUDDY_WORKSPACE:-$(conf_get WORKSPACE "$INSTALL_PRESET" 2>/dev/null || true)}"
+[ -n "$DESIRED_WS" ] || DESIRED_WS="$(conf_get WORKSPACE "$INSTANCE_CONF" 2>/dev/null || true)"
+DESIRED_PORT="${WORKBUDDY_PORT:-$(conf_get PORT "$INSTALL_PRESET" 2>/dev/null || true)}"
+[ -n "$DESIRED_PORT" ] || DESIRED_PORT="$(conf_get PORT "$INSTANCE_CONF" 2>/dev/null || true)"
+
+# ---------------------------------------------------------------- 工作区校验
+WORKSPACE_FINAL=""
+if [ -n "$DESIRED_WS" ]; then
+    case "$DESIRED_WS" in
+        /*) ;;
+        *)  die "工作区必须是绝对路径：$DESIRED_WS" ;;
+    esac
+    if [ "$DESIRED_WS" = "/" ]; then
+        die "工作区不能是 /：agent 会以整盘为工作区，首屏索引会把网关卡死（端口能连但不响应）。"
+    fi
+    mkdir -p "$DESIRED_WS" 2>/dev/null || true
+    if [ -d "$DESIRED_WS" ]; then
+        WORKSPACE_FINAL="$DESIRED_WS"
+        ok "工作区：$WORKSPACE_FINAL"
+    else
+        warn "工作区目录不可用：$DESIRED_WS，将回退默认 $APP_DATA/home/workspace"
+    fi
+fi
+
+# ---------------------------------------------------------------- 端口
+#
+#   1) 显式指定（env / 预置文件 / 已有 instance.conf）→ 就用它；
+#      若被**别的**进程占用则明确报错，不偷偷改用户的选择。
+#   2) 未指定 → 8090 空闲就用 8090；被本应用占用（升级）→ 沿用；
+#      被别人占用 → 自动向后挑一个空闲端口并提示。
+APP_PORT_IS_AUTO=0
+if [ -n "$DESIRED_PORT" ]; then
+    _p=$(printf '%s' "$DESIRED_PORT" | tr -dc '0-9')
+    [ -n "$_p" ] || die "端口非法：$DESIRED_PORT"
+    if port_listening "$_p"; then
+        if port_owned_by_app "$_p"; then
+            info "端口 $_p 由本应用占用（升级场景），沿用"
+        else
+            _own=$(port_owner_of "$_p")
+            die "指定端口 ${_p} 已被其它进程占用（PID ${_own:-未知}）。
+请改端口后重新安装：
+  echo PORT=<其它端口> > /vol1/1000/app_workbuddy.install.conf
+或先停掉占用进程：ss -lntp | grep :${_p}"
+        fi
+    fi
+    APP_PORT="$_p"
+    ok "使用指定端口：$APP_PORT"
+else
+    if ! port_listening 8090; then
+        APP_PORT=8090
+    else
+        if port_owned_by_app 8090; then
+            APP_PORT=8090
+            info "端口 8090 由本应用占用（升级场景），沿用"
+        else
+            _free=$(pick_free_port 8091 8199) || die "8090-8199 段无空闲端口，请在预置文件里指定 PORT"
+            APP_PORT="$_free"
+            APP_PORT_IS_AUTO=1
+            _own=$(port_owner_of 8090)
+            warn "端口 8090 已被其它进程占用（PID ${_own:-未知}），自动改用 ${APP_PORT}"
+            hint "要固定端口：安装后改 ${APP_DATA}/instance.conf 的 PORT 并重启应用"
+        fi
+    fi
+fi
+export APP_PORT
+
+# ---------------------------------------------------------------- 落盘实例配置
+# 保留用户已有的其它项，PORT / WORKSPACE 以本次解析结果为准
+mkdir -p "$APP_DATA" 2>/dev/null || true
+_conf_tmp="$INSTANCE_CONF.tmp.$$"
+if [ -f "$INSTANCE_CONF" ]; then
+    grep -vE '^[[:space:]]*(PORT|WORKSPACE)[[:space:]]*=' "$INSTANCE_CONF" >"$_conf_tmp" 2>/dev/null \
+        || : >"$_conf_tmp"
+else
+    : >"$_conf_tmp"
+fi
+{
+    [ -n "$WORKSPACE_FINAL" ] && echo "WORKSPACE=$WORKSPACE_FINAL"
+    echo "PORT=$APP_PORT"
+} >>"$_conf_tmp"
+mv "$_conf_tmp" "$INSTANCE_CONF" 2>/dev/null || warn "写入 instance.conf 失败"
+chmod 600 "$INSTANCE_CONF" 2>/dev/null || true
+log "instance.conf: PORT=$APP_PORT WORKSPACE=${WORKSPACE_FINAL:-<默认>}"
 
 # ---------------------------------------------------------------- 官方更新接口
 #
@@ -409,9 +521,21 @@ else
         die "未生成启动脚本，无法拉起服务"
     fi
     [ -x "$APP_DATA/start.sh" ] || chmod +x "$APP_DATA/start.sh" 2>/dev/null || true
-    USED=$(du -sm "$APP_DATA" 2>/dev/null | awk '{print $1}')
-    ok "安装完成，占用约 ${USED}MB"
-    log "安装后占用: ${USED}MB"
+    # du 只是展示用的数字：低配 ARM + 慢盘上遍历上万个文件可能卡进 D 状态好几分钟，
+    # 曾让整个安装钩子停在「校验安装结果」。给它一个硬超时，拿不到就跳过。
+    USED=""
+    if have_cmd timeout; then
+        USED=$(timeout 20 du -sm "$APP_DATA" 2>/dev/null | awk '{print $1}')
+    else
+        USED=$(du -sm "$APP_DATA" 2>/dev/null | awk '{print $1}')
+    fi
+    if [ -n "$USED" ]; then
+        ok "安装完成，占用约 ${USED}MB"
+        log "安装后占用: ${USED}MB"
+    else
+        ok "安装完成（占用统计超时，已跳过）"
+        log "安装后占用: 统计超时，跳过"
+    fi
 
     # 记录版本，供下次升级判断
     printf '%s\n' "${VERSION:-unknown}" >"$APP_DATA/.installed_version"
@@ -513,16 +637,29 @@ then
         i=$((i + 1))
     done
 
-    # 校验监听者确实是本实例
+    # 校验监听者确实是本实例，而且 HTTP 真的能回包。
+    # issue #8：端口 LISTEN / TCP 可握手、但事件循环卡在整盘扫描时，
+    # 旧的「cmdline 含 $APP_DATA」判据会把「装成功但用不了」包装成安装成功。
     pid=$(port_owner)
-    if [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ]; then
-        cmdline=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)
+    _http_ok=0
+    if have_cmd curl; then
+        for _hi in 1 2 3 4 5; do
+            _code=$(curl -sS -m 3 -o /dev/null -w '%{http_code}' \
+                    "http://127.0.0.1:${APP_PORT}/" 2>/dev/null || true)
+            [ "$_code" = "200" ] && { _http_ok=1; break; }
+            sleep 2
+        done
     else
-        cmdline=""
+        _http_ok=1   # 无 curl 时退回端口判据，不因缺工具误报失败
     fi
-    if echo "$cmdline" | grep -q "$APP_DATA"; then
-        ok "WorkBuddy 已运行：端口 ${APP_PORT}（PID $pid）"
+    if port_owned_by_app "$APP_PORT" && [ "$_http_ok" = 1 ]; then
+        ok "WorkBuddy 已运行：端口 ${APP_PORT}（PID $pid），HTTP 200"
         log "=== 安装成功 ==="
+    elif [ -n "$pid" ] && [ "$_http_ok" != 1 ]; then
+        warn "端口 ${APP_PORT} 在监听但 HTTP 不响应，安装不算成功"
+        warn "查看日志：tail -20 $APP_DATA/run.log"
+        log "=== 安装失败（HTTP 无响应）==="
+        exit 1
     elif [ -n "$pid" ]; then
         warn "端口 ${APP_PORT} 被其它进程占用（PID $pid），本实例未能启动"
         warn "查看日志：tail -20 $APP_DATA/run.log"
@@ -538,6 +675,8 @@ else
 fi
 
 log "安装目录: $APP_DATA"
+log "工作区: ${WORKSPACE_FINAL:-$APP_DATA/home/workspace（默认）}"
+log "端口: ${APP_PORT}$([ "$APP_PORT_IS_AUTO" = 1 ] && printf '（自动选择）')"
 log "访问地址: http://<NAS地址>:${APP_PORT}"
 log "网关密码: $(cat "$APP_DATA/.gateway_pass" 2>/dev/null || echo '(见 .gateway_pass)')"
 
@@ -549,6 +688,7 @@ $(ok "WorkBuddy 安装完成")
 
   访问地址：http://<你的NAS地址>:${APP_PORT}
   程序目录：$APP_DATA
+  工作区　：${WORKSPACE_FINAL:-$APP_DATA/home/workspace}
   访问密码：$(cat "$APP_DATA/.gateway_pass" 2>/dev/null || echo '见 .gateway_pass')
 
   桌面图标已自动配置好密码，直接点击即可访问。

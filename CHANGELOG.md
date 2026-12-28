@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.2.8 — 2026-12-28（本地测试中，尚未发布）
+
+### 官方 5.11.8 适配验证
+
+官方更新接口当前返回 `5.11.8.45417984`（x64 429MB / arm64 398MB，2026-12-02 发布）。
+在 x86_64 与 aarch64 两台 fnOS 上各跑一次完整覆盖升级，安装器自动取到最新版并解包成功：
+
+- 两台均从 `5.6.2.40046327` 升到 `5.11.8.45417984`，8090 返回 HTTP 200；
+- 新版依旧不带 `cli/dist/web-ui/`，安装器的 5.5.6 前缀补齐路径仍然有效（895 个文件）；
+- `cli/dist` 现在只有 `codebuddy-lite-wb.mjs` / `lazy-lite-wb` / `web-ui`，
+  1.2.5 起按包结构选择 headless bundle 的兼容逻辑照常工作，**没有发现适配错误**。
+
+### 合并 PR #9 第二个功能 commit（对应 issue #8 的需求侧）
+
+- 安装前可在 `/vol1/1000/app_workbuddy.install.conf`（或 `/tmp`、`WORKBUDDY_INSTALL_CONF`）写
+  `WORKSPACE=` / `PORT=`，也支持 `WORKBUDDY_WORKSPACE` / `WORKBUDDY_PORT`；
+  解析结果落入 `$APP_DATA/instance.conf`，**重装与升级不覆盖**，`start.sh` 每次启动读取。
+- 端口改为自动检测：未指定时 8090 空闲就用、被本应用占用（升级）沿用、被别的进程占用则
+  在 8091–8199 里自动挑并提示；显式指定的端口被占则明确报错，不静默改动用户选择。
+  `manifest` 的 `checkport` 改为 `false`，桌面入口 `ui/config` 按最终端口生成。
+- `port_owner_of` / `port_owned_by_app` / `pick_free_port` 三个工具函数，判据为 PID 文件 + cwd + cmdline 三者任一。
+
+### 修掉三个「装成功但用不了 / 装到一半卡住」的坑
+
+- 安装结尾的成功判据从「端口 LISTEN 且 cmdline 含 `$APP_DATA`」升级为
+  **`port_owned_by_app` + HTTP 200 探测**（5 次 ×3s）。issue #8 里「端口能连、HTTP 永不响应」
+  不再被包装成 `=== 安装成功 ===`，而是明确报错并 `exit 1`。
+- `du -sm` 只是展示用的数字：2GB 内存的 ARM 小机上遍历上万文件会卡进 D 状态近 4 分钟，
+  现在加 `timeout 20`，拿不到就跳过，不阻塞安装钩子。
+- `build.sh` 把 `APP_VERSION` 同步注入 `manifest` 的 `version`。此前只注入 `INSTALLER_VERSION`，
+  fnOS 看到 manifest 版本没变会判定「同版本」而**跳过整个安装钩子**（本次实测踩到）。
+- 顺带修掉端口日志里 `APP_PORT_IS_AUTO=0` 被 `:+` 误判成「自动选择」的显示问题。
+
+### 文档：手机 App 不能「连接电脑」到 NAS
+
+在 README 中英文补充说明：5.11.8 的 `system-platform` 只认 darwin / win32，设备连接面板的
+远程遥控分支硬条件为 `darwin || win32`，headless 网关也没有设备连接 / 中继实现，
+所以手机 App 目前连不上 NAS 上的 WorkBuddy。可用替代是手机浏览器访问 8090 网页版。
+
 ## 1.2.7 — 2026-11-03（本地开发中，尚未发布）
 
 把 WorkBuddy **原生桌面端**跑进飞牛：桌面新增「WorkBuddy 桌面」图标，点开就是完整桌面客户端（含积分、项目、专家技能连接器）。最终默认入口定为**原生 DOM 工作台**——浏览器里是真正的网页控件，输入、复制粘贴、滚动全部原生，任务仍由 NAS 桌面端执行；CDP 投屏降级为「桌面画面」用来看积分/设置等原生面板，noVNC 保留为「VNC 兼容」入口。

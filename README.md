@@ -46,7 +46,31 @@ sha256sum fnwb.workbuddy_1.2.6_x86.fpk
 2. 上传对应架构的 fpk，确认安装位置为「系统分区」。
 3. 装完后桌面出现 WorkBuddy 图标，点击访问。
 
-安装过程无需任何输入。
+安装过程无需任何输入。**默认不需要在装之前做任何配置**，装完直接点图标即可。
+
+### 安装前指定工作区 / 端口（可选）
+
+fnOS 应用中心是无人值守安装，没有输入框，所以想自定义就用预置文件。安装**前**在下面任一位置放一个 `KEY=VALUE` 文件：
+
+```
+/vol1/1000/app_workbuddy.install.conf    ← 推荐
+/tmp/app_workbuddy.install.conf
+```
+
+内容示例：
+
+```
+WORKSPACE=/vol1/1000/myproject
+PORT=8092
+```
+
+也可以用环境变量 `WORKBUDDY_WORKSPACE` / `WORKBUDDY_PORT`（优先级最高），或用 `WORKBUDDY_INSTALL_CONF` 指向别的预置文件。
+
+解析结果写入 `/vol1/1000/app_workbuddy/instance.conf`，**重装与升级都不覆盖**——换新版 fpk 重装只换程序本体，工作区和端口会被继承。安装后想改，直接编辑这个文件再重启应用即可。
+
+端口规则：未指定时 8090 空闲就用、被本应用占用（升级）就沿用、被别的进程占用则自动在 8091–8199 里挑一个并提示；**显式指定**的端口若被占用会明确报错并给出改法，不会偷偷改掉你的选择。桌面图标的端口、访问地址都按最终端口生成。
+
+> 工作区就是网关进程的 cwd，也是 Agent 默认能读写的目录。不要设成 `/`——首屏索引会递归扫整盘（媒体库、云盘 FUSE 挂载），把网关卡死。安装器会直接拒绝 `/`。
 
 ## 访问与登录
 
@@ -81,7 +105,10 @@ sudo sh -c 'cd /vol1/1000/app_workbuddy && setsid ./start.sh > run.log 2>&1 < /d
 # 1) 环境变量（临时）
 WORKBUDDY_WORKSPACE=/vol1/1000/myproject ./start.sh
 
-# 2) 配置文件（推荐，写在程序数据目录，升级/重装不会被覆盖）
+# 2) 实例配置（推荐；也可在「安装前指定」里预先设好，升级/重装不覆盖）
+echo WORKSPACE=/vol1/1000/myproject >> /vol1/1000/app_workbuddy/instance.conf
+
+# 3) 旧版兼容：单行路径文件
 echo /vol1/1000/myproject > /vol1/1000/app_workbuddy/WORKSPACE_DIR
 ```
 
@@ -126,6 +153,16 @@ sudo tail -40 /vol1/1000/app_workbuddy/run.log     # 服务运行日志
 这类操作请改用**桌面客户端 / 网页版 / 手机 App**。本项目不提供绕过方案；若官方日后在 headless 网关中开放 WBIPC 宿主或提供可选开关，安装器会跟进适配。
 
 > 1.2.7 的「WorkBuddy 桌面」入口确实会启动 Electron 桌面端，但它与 8090 网关是两套独立进程、各自不同的 HOME，技能默认仍跑在网关侧。为了让签到类技能常驻桌面端并不划算。
+
+## 已知限制：手机 App 无法「连接电脑」到 NAS
+
+手机 App 的「🖥 连接电脑 / 多端协同 / 远程控制」是**桌面客户端**的能力，不是网关的能力：
+
+- 官方要求桌面端为 **macOS ≥5.9.3 或 Windows ≥5.11.0**、手机 App ≥v2.7.0、两端登录同一账号；桌面端要在「设置 → 设备连接」里打开「允许移动设备远程连接」，远程遥控还得额外装组件并授予系统权限。
+- 5.11.8 的 `app.asar` 里 `system-platform` 只识别 `darwin` / `win32`（Linux 落到 `other`），设备连接面板的远程遥控分支硬条件是 `darwin || win32`；`preload` 的相关能力也只在 macOS / Windows 暴露。功能还受云端 `RemoteDesktop` 产品开关控制。
+- NAS 上跑的 `codebuddy --serve`（8090）是 headless CLI 网关，`cli/dist` 里没有任何设备连接 / 中继实现，也不会启动 WBIPC 宿主。
+
+所以**手机 App 目前连不上 NAS 上的 WorkBuddy**，也不能远程操控它的任务或本地文件；即便把 Electron 桌面端跑起来，Linux 平台同样拿不到这套功能。可用的替代是**手机浏览器打开 `http://<NAS>:8090`**（网页版网关，登录后可读写 NAS 本地文件），或手机 App 的「☁️ 云端工作」（跑云端沙箱，碰不到 NAS 文件）。若腾讯后续对 Linux 桌面端开放设备连接，安装器会跟进。
 
 ## 架构与体积
 

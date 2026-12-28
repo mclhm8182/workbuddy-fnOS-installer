@@ -109,6 +109,16 @@ Use the **desktop client / web app / mobile app** for those actions. This projec
 
 > The 1.2.7 "WorkBuddy Desktop" entry does launch the Electron client, but it is a separate process with its own HOME, separate from the 8090 gateway where skills run. Keeping the desktop client running just for check-in skills is not worth it.
 
+## Known limitation: the mobile app cannot "Connect to computer" to the NAS
+
+The mobile app's "Connect to computer" / multi-device collaboration / remote control is a **desktop client** capability, not a gateway capability:
+
+- Official requirements: desktop client on **macOS >= 5.9.3 or Windows >= 5.11.0**, mobile app >= v2.7.0, both signed in with the same account; enable "Allow mobile devices to connect remotely" under Settings -> Device Connections. Remote control also requires installing a separate component and granting OS permissions.
+- In 5.11.8's `app.asar`, `system-platform` only recognizes `darwin` / `win32` (Linux falls through to `other`), and the device-connections panel's remote-control branch hard-requires `darwin || win32`. The preload bridge exposes the related capability on macOS / Windows only. The feature is additionally gated by a cloud-side `RemoteDesktop` product flag.
+- The `codebuddy --serve` process on the NAS (8090) is a headless CLI gateway; `cli/dist` contains no device-connection / relay implementation and never starts a WBIPC host.
+
+Therefore **the mobile app cannot currently connect to or remotely control the WorkBuddy instance on the NAS**, even if the Electron desktop client is running there — Linux is excluded by the platform gate. Workable alternatives: open `http://<NAS>:8090` in the mobile browser (the web gateway, with access to local NAS files after login), or the app's "Cloud work" mode (cloud sandbox, no access to NAS files).
+
 ## Architecture & size
 
 | | x86_64 | aarch64 |
