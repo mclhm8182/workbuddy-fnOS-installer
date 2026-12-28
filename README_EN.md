@@ -13,18 +13,18 @@ Download the package for your architecture from [GitHub Releases](https://github
 
 | Architecture | Package |
 | --- | --- |
-| x86_64 | `fnwb.workbuddy_1.2.6_x86.fpk` |
-| ARM64 / aarch64 | `fnwb.workbuddy_1.2.6_arm.fpk` |
+| x86_64 | `fnwb.workbuddy_1.2.9_x86.fpk` |
+| ARM64 / aarch64 | `fnwb.workbuddy_1.2.9_arm.fpk` |
 
 Verify against the `SHA256SUMS` file included in the Release; re-download if it doesn't match:
 
 ```bash
-sha256sum fnwb.workbuddy_1.2.6_x86.fpk
+sha256sum fnwb.workbuddy_1.2.9_x86.fpk
 ```
 
-The App Center shows `v1.2`; inside the app the full version `v1.2.6` is displayed. Release notes for each version are in the [GitHub Releases](https://github.com/mclhm8182/workbuddy-fnOS-installer/releases/latest) description.
+The App Center shows `v1.2`; inside the app the full version `v1.2.9` is displayed. Release notes for each version are in the [GitHub Releases](https://github.com/mclhm8182/workbuddy-fnOS-installer/releases/latest) description.
 
-## What's new in 1.2.9 (not released yet, in local testing)
+## What's new in 1.2.9
 
 **Only one "WorkBuddy" desktop icon remains.** The "WorkBuddy 桌面" (6081 native DOM workbench) and "WorkBuddy 桌面（VNC）" (6080) entries were part of an experiment to port the full desktop client into fnOS and are now temporarily retired. Assets are still shipped for easy restoration, but the `gui.enabled` marker is no longer written, so the Electron stack never starts (which also avoids the no-GPU software-rendering CPU burn). The three-icon description in the 1.2.7 section below is historical.
 
@@ -129,7 +129,7 @@ Therefore **the mobile app cannot currently connect to or remotely control the W
 
 | | x86_64 | aarch64 |
 | --- | --- | --- |
-| Package | `fnwb.workbuddy_1.2.6_x86.fpk` | `fnwb.workbuddy_1.2.6_arm.fpk` |
+| Package | `fnwb.workbuddy_1.2.9_x86.fpk` | `fnwb.workbuddy_1.2.9_arm.fpk` |
 | NAS models | Most Intel / AMD fnOS devices | ARM models such as fnOS OEC |
 | Unpacked size | ~950 MB | ~2.7 GB |
 
@@ -157,7 +157,7 @@ cd workbuddy-fnOS-installer
 ./build.sh
 ```
 
-Artifacts land in `dist/`: `fnwb.workbuddy_1.2.6_x86.fpk`, `fnwb.workbuddy_1.2.6_arm.fpk`, `SHA256SUMS`. `build.sh` automatically fetches fnpack 1.2.3 from fnOS's official CDN.
+Artifacts land in `dist/`: `fnwb.workbuddy_1.2.9_x86.fpk`, `fnwb.workbuddy_1.2.9_arm.fpk`, `SHA256SUMS`. `build.sh` automatically fetches fnpack 1.2.3 from fnOS's official CDN.
 
 ## Compliance & license
 

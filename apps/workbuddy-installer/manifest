@@ -1,5 +1,5 @@
 appname = fnwb.workbuddy
-version = 1.2.7
+version = 1.2.9
 display_name = WorkBuddy
 desc = WorkBuddy 的第三方安装器。安装时从官方地址获取官方 .deb 并解包为 fnOS 应用，不包含 WorkBuddy 任何二进制。本工具与 WorkBuddy 官方无隶属关系。
 platform = x86
@@ -15,4 +15,4 @@ desktop_uidir = ui
 desktop_applaunchname = fnwb.workbuddy.main
 install_type = root
 ctl_stop = true
-changelog = 桌面端默认入口换成原生 DOM 工作台（6081 /app）：浏览器原生输入法、复制粘贴、选词与零延迟滚动，任务仍由 NAS 桌面端执行；CDP 投屏降级为 /cast 用来看积分与设置等原生面板，noVNC 保留为 VNC 兼容入口。修复看门狗把「画面正常」误判成故障、每隔约 80 秒重启桌面并累积孤儿进程吃满内存的问题；升级路径（官方版本未变、跳过解包）现在也会刷新随包 GUI 资产；顺带修掉中文系统下内存检测误判与免密模式 VNC 入口仍带密码参数。低内存机型仍自动跳过桌面 GUI。
+changelog = 适配官方 WorkBuddy 5.11.8：修复新版网关 DNS rebinding 保护导致飞牛桌面用域名打开报 "Host not allowed" 的问题；桌面只保留「WorkBuddy」一个图标，清理 app_service 里旧的 "WorkBuddy 桌面" 残留。支持安装前用预置文件指定工作区与端口，解析结果写入 instance.conf 升级不覆盖；端口被占用时自动避让。安装结尾改用 HTTP 200 探测判定成功，不再出现 "装成功但用不了"；补上缺 ar 时的 dpkg-deb 兜底、固定工作区避免首屏扫描整盘、以及低配 ARM 上 du 统计卡死的问题。默认启用访问密码（桌面图标自动免密直入），老用户已选的认证模式不被覆盖。

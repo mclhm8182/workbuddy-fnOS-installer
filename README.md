@@ -13,18 +13,18 @@
 
 | 架构 | 安装包 |
 | --- | --- |
-| x86_64 | `fnwb.workbuddy_1.2.6_x86.fpk` |
-| ARM64 / aarch64 | `fnwb.workbuddy_1.2.6_arm.fpk` |
+| x86_64 | `fnwb.workbuddy_1.2.9_x86.fpk` |
+| ARM64 / aarch64 | `fnwb.workbuddy_1.2.9_arm.fpk` |
 
 对照 Release 的 `SHA256SUMS` 校验文件，不一致时重新下载：
 
 ```bash
-sha256sum fnwb.workbuddy_1.2.6_x86.fpk
+sha256sum fnwb.workbuddy_1.2.9_x86.fpk
 ```
 
-应用详情显示 `v1.2`，应用内显示完整版本 `v1.2.6`。各版本更新说明见 [GitHub Releases](https://github.com/mclhm8182/workbuddy-fnOS-installer/releases/latest) 附带的说明。
+应用详情显示 `v1.2`，应用内显示完整版本 `v1.2.9`。各版本更新说明见 [GitHub Releases](https://github.com/mclhm8182/workbuddy-fnOS-installer/releases/latest) 附带的说明。
 
-## 1.2.9 更新了什么（尚未发布，本地试用中）
+## 1.2.9 更新了什么
 
 **桌面只保留一个「WorkBuddy」图标**。之前「WorkBuddy 桌面」（6081 原生 DOM 工作台）和「WorkBuddy 桌面（VNC）」（6080）是把完整版 WorkBuddy 移植进飞牛的调试实验，现已暂时下线：资产仍随包部署方便日后恢复，但不再写 `gui.enabled` 标记，Electron 桌面栈不会被拉起（也避免了无 GPU 软渲染空转发热）。下面 1.2.7 章节里对三个图标的描述仅作历史记录。
 
@@ -178,7 +178,7 @@ sudo tail -40 /vol1/1000/app_workbuddy/run.log     # 服务运行日志
 
 | | x86_64 | aarch64 |
 | --- | --- | --- |
-| 安装包 | `fnwb.workbuddy_1.2.6_x86.fpk` | `fnwb.workbuddy_1.2.6_arm.fpk` |
+| 安装包 | `fnwb.workbuddy_1.2.9_x86.fpk` | `fnwb.workbuddy_1.2.9_arm.fpk` |
 | NAS 机型 | 多数 Intel / AMD 飞牛 | 飞牛 OEC 等 ARM 机型 |
 | 解包后占用 | 约 950 MB | 约 2.7 GB |
 
@@ -206,7 +206,7 @@ cd workbuddy-fnOS-installer
 ./build.sh
 ```
 
-产物在 `dist/`：`fnwb.workbuddy_1.2.6_x86.fpk`、`fnwb.workbuddy_1.2.6_arm.fpk`、`SHA256SUMS`。`build.sh` 自动从 fnOS 官方 CDN 获取 fnpack 1.2.3。
+产物在 `dist/`：`fnwb.workbuddy_1.2.9_x86.fpk`、`fnwb.workbuddy_1.2.9_arm.fpk`、`SHA256SUMS`。`build.sh` 自动从 fnOS 官方 CDN 获取 fnpack 1.2.3。
 
 ## 合规与许可
 
