@@ -32,7 +32,6 @@ step "配置桌面入口"
 _ensure_auth_files "$APP_DATA"
 if _write_desktop_entry "$APP_DATA" "$GUI_ON"; then
     ok "桌面入口已配置（仅 WorkBuddy）"
-    hint "旧的「WorkBuddy 桌面」「WorkBuddy 桌面（VNC）」入口已清除"
 else
     warn "桌面入口配置未写入；若图标不出现，可手动编辑 $APP_DIR/ui/config"
 fi

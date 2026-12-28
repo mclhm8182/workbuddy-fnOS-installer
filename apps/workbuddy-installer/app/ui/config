@@ -11,18 +11,6 @@
             "title": "WorkBuddy",
             "type": "iframe",
             "url": "/"
-        },
-        "fnwb.workbuddy.desktop": {
-            "allUsers": true,
-            "control": {
-                "accessPerm": "readonly"
-            },
-            "icon": "images/icon_{0}.png",
-            "port": "6080",
-            "protocol": "http",
-            "title": "WorkBuddy 桌面",
-            "type": "iframe",
-            "url": "/vnc.html?autoconnect=true&resize=scale"
         }
     }
 }
