@@ -213,9 +213,7 @@ for f in "$DIST"/*.fpk; do
 
     # 必需文件检查
     MISSING=""
-    for must in manifest cmd/main cmd/install_init config/privilege ICON.PNG ICON_256.PNG \
-                cmd/vendor/cdp/cdp-bridge.js cmd/vendor/cdp/cdp-view.html \
-                cmd/vendor/cdp/wb-workbench.html; do
+    for must in manifest cmd/main cmd/install_init config/privilege ICON.PNG ICON_256.PNG; do
         echo "$LIST" | grep -qx "$must" || MISSING="$MISSING $must"
     done
     if [ -n "$MISSING" ]; then

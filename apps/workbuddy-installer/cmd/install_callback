@@ -13,7 +13,7 @@
 #   「未找到桌面入口配置目录，跳过」就是它），所以那次写入必然失败。
 #   install_callback 在安装完成后执行，此时目录已就绪。
 #
-# 1.2.8 起只写「WorkBuddy」一个入口（桌面 GUI 实验入口暂时下线）。
+# 只写「WorkBuddy」一个入口。
 
 CMD_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -24,37 +24,12 @@ CMD_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 APP_DATA="${WORKBUDDY_APP_DIR:-/vol1/1000/app_workbuddy}"
 
-# 桌面 GUI 是否已部署（install_init 里写下的标记）
-GUI_ON=0
-[ -f "$APP_DATA/gui/gui.enabled" ] && GUI_ON=1
-
 step "配置桌面入口"
 _ensure_auth_files "$APP_DATA"
-if _write_desktop_entry "$APP_DATA" "$GUI_ON"; then
+if _write_desktop_entry "$APP_DATA"; then
     ok "桌面入口已配置（仅 WorkBuddy）"
 else
     warn "桌面入口配置未写入；若图标不出现，可手动编辑 $APP_DIR/ui/config"
-fi
-
-# ---------------------------------------------------------------- 启动桌面 GUI
-#
-# 为什么在这里启动：
-#   网关服务是 install_init 自己拉起的，而 `appcenter-cli install-fpk`
-#   **不会触发 cmd/main start**（只有 GUI 装的流程才会），
-#   所以若只依赖 cmd/main 启动，命令行安装完 GUI 是不会起来的。
-#   这里补一次，两个入口都覆盖：
-#     - 命令行安装 → install_callback 启动
-#     - 应用中心安装/开机自启 → cmd/main start 启动
-#
-# 后台拉起、不等待：Electron 冷启动要 30–60 秒，等它会让安装/开机卡住。
-if [ "$GUI_ON" = "1" ] && [ -x "$APP_DATA/gui.sh" ]; then
-    if [ -f "$APP_DATA/gui/ws.pid" ] && kill -0 "$(cat "$APP_DATA/gui/ws.pid" 2>/dev/null)" 2>/dev/null; then
-        info "桌面 GUI 已在运行"
-    else
-        info "启动桌面 GUI（CDP 投屏 6081 + noVNC 兼容 6080）"
-        setsid nohup /bin/bash "$APP_DATA/gui.sh" start >/dev/null 2>&1 </dev/null &
-        sleep 2
-    fi
 fi
 
 exit 0

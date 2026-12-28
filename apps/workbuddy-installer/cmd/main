@@ -76,49 +76,9 @@ start_process() {
     return 1
 }
 
-# ---------------------------------------------------------------- 桌面 GUI（noVNC）
-#
-# 桌面 GUI 模式（WorkBuddy 原生桌面端 + noVNC 远程）是**可选**的：
-# 只有 install_init 判定该机器扛得住（内存 ≥3GB、依赖齐全）并部署成功时，
-# 才会留下 $APP_DATA/gui/gui.enabled 标记。
-#
-# 启动放在网关起来**之后**、且**不等待**：
-#   Electron 桌面端冷启动要 30–60 秒，等它会让应用中心一直转圈。
-#   所以这里后台拉起，让它自己慢慢就绪。
-start_gui() {
-    _gui_script="$APP_DATA/gui.sh"
-    _gui_flag="$APP_DATA/gui/gui.enabled"
-    [ -f "$_gui_flag" ] || return 0
-    [ -x "$_gui_script" ] || return 0
-
-    # 已经跑着就别重复拉起
-    if [ -f "$APP_DATA/gui/ws.pid" ] && kill -0 "$(cat "$APP_DATA/gui/ws.pid" 2>/dev/null)" 2>/dev/null; then
-        log_msg "GUI already running"
-        return 0
-    fi
-
-    log_msg "Starting desktop GUI (CDP cast + noVNC) in background..."
-    setsid nohup /bin/bash "$_gui_script" start >>"$LOG_FILE" 2>&1 </dev/null &
-    return 0
-}
-
-stop_gui() {
-    _gui_script="$APP_DATA/gui.sh"
-    [ -x "$_gui_script" ] || return 0
-    # 桌面端要整组杀（Electron 子进程不随父进程退出），
-    # gui.sh 的 stop 内部已按进程组处理。
-    log_msg "Stopping desktop GUI (noVNC)..."
-    setsid nohup /bin/bash "$_gui_script" stop >>"$LOG_FILE" 2>&1 </dev/null &
-    # 给它一点时间收尾，别和应用主体停止抢资源
-    sleep 3
-    return 0
-}
-
 stop_process() {
     log_msg "Stopping WorkBuddy"
 
-    # 先停桌面 GUI：它带着一个 Electron 进程树，晚停会残留孤儿进程
-    stop_gui
 
     # 优先按端口停止
     pid=$(ss -lntp 2>/dev/null | grep ":${APP_PORT}[[:space:]]" \
@@ -155,7 +115,7 @@ status() {
 
 case "${1:-}" in
     start)
-        start_process && start_gui
+        start_process
         ;;
     stop)
         stop_process

@@ -407,7 +407,6 @@ _ensure_auth_files() {
 #      因此 url 必须带上 ?password=<网关密码>。
 #   2) allUsers 必须为 **true**：为 false 时图标只对「安装时那个用户」的桌面可见，
 #      换个账号登录飞牛就找不到图标了（marvis 的桌面入口就是 true）。
-#   3) 桌面 GUI（noVNC）模式启用时，额外写一个「WorkBuddy 桌面」入口指向 6080。
 #
 # 路径说明（fnOS 实测）：
 #   fpk 内是 app/ui/config，但 fnOS 应用中心解包 app.tgz 后，
@@ -465,61 +464,6 @@ $_datadir/ui/config
         return 1
     fi
 
-    # GUI 入口的 url：
-    #   - 「WorkBuddy 桌面」= CDP 投屏（6081）：直接把 Electron 渲染帧投进 iframe，
-    #     没有 VNC 工具栏，手机也自适应，接近 marvis 那种原生 App 的样子。
-    #   - 「WorkBuddy 桌面（VNC）」= 原来的 noVNC（6080），保留作兼容/兜底。
-    # 端口与 gui.sh 的 CDP_HTTP_PORT / HTTP_PORT 默认值保持一致。
-    if [ "$_with_gui" = "1" ]; then
-        _cdp_url="/app?app=1"
-        if command -v cdp_desktop_url >/dev/null 2>&1; then
-            _cdp_url=$(cdp_desktop_url)
-        fi
-        _cdp_entry=",
-        \"${APP_ID}.desktop\": {
-            \"allUsers\": true,
-            \"control\": {
-                \"accessPerm\": \"readonly\"
-            },
-            \"icon\": \"images/icon_{0}.png\",
-            \"port\": \"6081\",
-            \"protocol\": \"http\",
-            \"title\": \"WorkBuddy 桌面\",
-            \"type\": \"iframe\",
-            \"url\": \"${_cdp_url}\"
-        }"
-
-        _gui_url="/vnc.html?autoconnect=true&resize=scale"
-        if command -v gui_desktop_url >/dev/null 2>&1; then
-            _gui_url=$(gui_desktop_url)
-        else
-            # gui.sh 未在本进程加载时，按同样的规则决定是否带密码：
-            # 默认免密（与 gui.sh 的 VNC_AUTH=none 一致），只有显式设置了
-            # WORKBUDDY_VNC_AUTH=password 才把密码写进 URL。
-            # 旧版这里无条件追加密码，导致免密模式下 noVNC 入口仍提示输密码。
-            if [ "${WORKBUDDY_VNC_AUTH:-none}" = "password" ]; then
-                _gpw=$(cat "$_datadir/gui/vnc_pass.txt" 2>/dev/null || echo "")
-                [ -n "$_gpw" ] && _gui_url="${_gui_url}&password=${_gpw}"
-            fi
-        fi
-        _vnc_entry=",
-        \"${APP_ID}.vnc\": {
-            \"allUsers\": true,
-            \"control\": {
-                \"accessPerm\": \"readonly\"
-            },
-            \"icon\": \"images/icon_{0}.png\",
-            \"port\": \"6080\",
-            \"protocol\": \"http\",
-            \"title\": \"WorkBuddy 桌面（VNC）\",
-            \"type\": \"iframe\",
-            \"url\": \"${_gui_url}\"
-        }"
-    else
-        _cdp_entry=""
-        _vnc_entry=""
-    fi
-
     cat >"$_target" <<EOC
 {
     ".url": {
@@ -534,7 +478,7 @@ $_datadir/ui/config
             "title": "WorkBuddy",
             "type": "iframe",
             "url": "/${_pw:+?password=${_pw}}"
-        }${_cdp_entry}${_vnc_entry}
+        }
     }
 }
 EOC
@@ -583,91 +527,5 @@ WHERE service_name IN ('${APP_ID}.desktop','${APP_ID}.vnc')\"" >/dev/null 2>&1 |
 WHERE service_name='${APP_ID}.main'\"" >/dev/null 2>&1 || true
         log "已清理 trim_sac 中的多余桌面入口，并保留 ${APP_ID}.main"
     fi
-    return 0
-}
-
-
-# 部署随 fpk 分发的 GUI 运行时资产（noVNC / websockify / CDP 桥 / gui.sh）
-#
-# 必须在**每次安装**都跑，不能只放在「下载并解包」那条分支里：
-# 官方 WorkBuddy 版本没变时 install_init 会跳过解包（INSTALL_SKIP=1），
-# 若只在解包分支部署，升级用户永远拿不到新随包资产
-# （例如 1.2.7 新增的 CDP 投屏桥），桌面会一直停在旧版 noVNC。
-#
-# 部署前先停旧 GUI 栈：运行中的看门狗是已加载旧脚本的独立进程，
-# 不停掉的话它会继续按旧逻辑跑，甚至把刚替换的目录写回去。
-# 停掉后 ws.pid 会消失，install_callback 会重新拉起整套新栈。
-#
-# $1 = fpk 内 cmd 目录（含 vendor/ 与 lib/gui.sh）
-# $2 = 安装数据目录（$APP_DATA）
-_deploy_gui_assets() {
-    _cmddir="$1"
-    _datadir="$2"
-    GUI_ENABLED=0
-
-    # 1.2.8：桌面 GUI（把完整版 WorkBuddy 移植进飞牛的调试实验）暂时下线。
-    # 资产仍随包部署以方便日后恢复，但不再写 gui.enabled 标记 ——
-    # install_callback / cmd/main start 都靠这个标记决定是否拉起 Electron 栈。
-    # 顺带停掉旧栈并清掉上一版留下的标记，避免升级后桌面又冒出两个图标、
-    # 以及无 GPU 软渲染空转发热（issue #1）。
-    rm -f "$_datadir/gui/gui.enabled" 2>/dev/null || true
-    if [ -x "$_datadir/gui.sh" ]; then
-        GUI_LIB_ONLY=0 bash "$_datadir/gui.sh" stop >/dev/null 2>&1 || true
-    fi
-
-    if ! gui_supported; then
-        step "跳过桌面 GUI 模式"
-        # 清掉旧标记，避免 install_callback 拿着上一版留下的 gui.enabled
-        # 又去启动一个本该被跳过的 GUI 栈（低内存机型升级场景）。
-        rm -f "$_datadir/gui/gui.enabled" 2>/dev/null || true
-        if [ -x "$_datadir/gui.sh" ]; then
-            GUI_LIB_ONLY=0 bash "$_datadir/gui.sh" stop >/dev/null 2>&1 || true
-        fi
-        gui_skip_reason | while IFS= read -r _l; do hint "$_l"; done
-        hint "如需强制启用：WORKBUDDY_GUI=1"
-        return 0
-    fi
-
-    if [ -x "$_datadir/gui.sh" ]; then
-        info "停止旧的桌面 GUI 栈以刷新运行时"
-        GUI_LIB_ONLY=0 bash "$_datadir/gui.sh" stop >/dev/null 2>&1 || true
-        sleep 2
-    fi
-
-    step "部署桌面 GUI（CDP 投屏 6081 + noVNC 兼容 6080）"
-    mkdir -p "$_datadir/vendor" 2>/dev/null || true
-    rm -rf "$_datadir/vendor/noVNC" "$_datadir/vendor/websockify" \
-           "$_datadir/vendor/cdp" 2>/dev/null || true
-    if [ -d "$_cmddir/vendor/noVNC" ] && [ -d "$_cmddir/vendor/websockify" ]; then
-        cp -a "$_cmddir/vendor/noVNC" "$_datadir/vendor/" 2>/dev/null || true
-        cp -a "$_cmddir/vendor/websockify" "$_datadir/vendor/" 2>/dev/null || true
-    fi
-    # CDP 网页桥（Node 服务 + 工作台页面 + 投屏页面，无 npm 依赖）
-    if [ -d "$_cmddir/vendor/cdp" ]; then
-        cp -a "$_cmddir/vendor/cdp" "$_datadir/vendor/" 2>/dev/null || true
-    fi
-    if [ -d "$_datadir/vendor/noVNC" ] && [ -d "$_datadir/vendor/websockify" ]; then
-        cp -f "$_cmddir/lib/gui.sh" "$_datadir/gui.sh" 2>/dev/null || true
-        chmod +x "$_datadir/gui.sh" 2>/dev/null || true
-        if GUI_LIB_ONLY=0 bash "$_datadir/gui.sh" prepare >/dev/null 2>&1; then
-            GUI_ENABLED=1
-            # 不写 gui.enabled：实验入口已下线，桌面只保留「WorkBuddy」一个图标
-            ok "桌面 GUI 资产已部署（当前不启用）"
-            if [ -f "$_datadir/vendor/cdp/cdp-bridge.js" ] && \
-               [ -f "$_datadir/vendor/cdp/cdp-view.html" ] && \
-               [ -f "$_datadir/vendor/cdp/wb-workbench.html" ]; then
-                log "原生工作台与 CDP 投屏资源已部署"
-            else
-                warn "CDP 资源缺失，将只有 6080 的 noVNC 兼容模式"
-            fi
-        else
-            warn "桌面 GUI 部署失败，将只提供网页版（8090）"
-        fi
-    else
-        warn "noVNC 资源缺失，桌面 GUI 不可用"
-    fi
-    # gui.sh prepare 内部会无条件写 gui.enabled（见 gui.sh 的 gui_prepare），
-    # 所以必须在部署完之后再清一次，否则实验入口又会被 install_callback 拉起。
-    rm -f "$_datadir/gui/gui.enabled" 2>/dev/null || true
     return 0
 }

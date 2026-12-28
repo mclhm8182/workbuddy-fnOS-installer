@@ -439,14 +439,6 @@ else
     # —— 这样用户升级后不需要重新扫码登录。
     if [ "${ALLOW_OVERWRITE:-0}" = "1" ]; then
         step "清理旧版本程序本体（保留登录态与密码设置）"
-        # 先停掉旧的桌面 GUI 栈（含看门狗）。
-        # 不停的话，旧看门狗会在我们清理期间不断重启桌面端，
-        # 把刚删掉的目录又写回来 —— 表现为「rm -rf 后目录复活」、安装报 10237。
-        if [ -x "$APP_DATA/gui.sh" ]; then
-            info "停止旧的桌面 GUI 栈"
-            GUI_LIB_ONLY=0 bash "$APP_DATA/gui.sh" stop >/dev/null 2>&1 || true
-            sleep 2
-        fi
         rm -rf "$APP_DATA/opt" "$APP_DATA/usr" "$APP_DATA/etc" \
                "$APP_DATA/lib" "$APP_DATA/bin" "$APP_DATA/sbin" \
                "$APP_DATA/share" "$APP_DATA/resources" \
@@ -507,13 +499,6 @@ else
         || die "无法生成启动脚本：未能定位 WorkBuddy 程序入口
 请查看 $LOG_FILE 中的日志。"
 
-    # ------------------------------------------------------------ 桌面 GUI
-    #
-    # 与 8090 网关并存：网关跑 CLI（无图形栈），桌面端跑 Electron（有图形栈）。
-    # 资产部署抽成函数，在「解包」与「跳过解包」两条路径都要调用，
-    # 详见 install_funcs.sh 里 _deploy_gui_assets 的注释。
-    _deploy_gui_assets "$CMD_DIR" "$APP_DATA" || true
-
     # ------------------------------------------------------------ 校验
     step "校验安装结果"
     [ -n "$(ls -A "$APP_DATA" 2>/dev/null)" ] || die "解包后目录为空，安装未成功"
@@ -544,15 +529,6 @@ else
     # ------------------------------------------------------------ 清deb
     cleanup
     TMP_DEB=""
-fi
-
-# ---------------------------------------------------------------- GUI 资产补刷（跳过解包时）
-#
-# 官方 WorkBuddy 版本未变时，上面的解包分支整块被跳过；但**随 fpk 分发的**
-# noVNC / websockify / CDP 投屏桥 / gui.sh 仍必须刷新到当前安装器版本。
-# 少了这一步，从旧版升级的用户会一直停在旧桌面运行时，拿不到新入口。
-if [ "${INSTALL_SKIP:-0}" = "1" ]; then
-    _deploy_gui_assets "$CMD_DIR" "$APP_DATA" || true
 fi
 
 # ---------------------------------------------------------------- 刷新启动脚本（跳过本体下载时）
@@ -594,9 +570,7 @@ printf '%s\n' "${INSTALLER_VERSION:-unknown}" >"$APP_DATA/.installer_version" 2>
 if [ -d "$APP_DIR" ] && { [ -f "$APP_DATA/.gateway_pass" ] || [ -f "$APP_DATA/start.sh" ]; }; then
     step "配置桌面入口"
     _ensure_auth_files "$APP_DATA"
-    _gui_on=0
-    [ -f "$APP_DATA/gui/gui.enabled" ] && _gui_on=1
-    _write_desktop_entry "$APP_DATA" "$_gui_on" \
+    _write_desktop_entry "$APP_DATA" \
         || warn "桌面入口配置未更新；若打开是黑屏，请手动把应用设置中的 url 改为 /?password=<密码>"
 fi
 
