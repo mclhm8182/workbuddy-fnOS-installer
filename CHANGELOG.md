@@ -23,6 +23,11 @@
 
 - `_write_desktop_entry` 恒按「无 GUI」写出，每次安装/升级重写 `ui/config` 时
   自动清掉旧版残留的 `.desktop`（6081 原生 DOM 工作台）与 `.vnc`（6080 noVNC）。
+- **桌面图标真正的来源是 PostgreSQL `appcenter` 库 `app_service` 表**，
+  只重写 `ui/config` 不够：实测两台都残留一行
+  `fnwb.workbuddy.desktop | WorkBuddy 桌面`（指向 6080 VNC），桌面因此一直有两个图标。
+  现已在 `_write_desktop_entry` 里按本应用专属 `service_name` 精确 DELETE
+  （先 `pg_dump` 备份过），安装时自动幂等清理。
 - `_deploy_gui_assets` 不再落 `gui.enabled` 标记：开头停旧栈并清标记，
   **结尾再清一次**（因为 `gui.sh prepare` 内部的 `gui_prepare()` 会无条件写该标记），
   `install_callback` 与 `cmd/main start` 因此都不会拉起 Electron 栈。

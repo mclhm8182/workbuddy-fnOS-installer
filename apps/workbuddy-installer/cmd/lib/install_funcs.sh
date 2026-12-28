@@ -540,6 +540,17 @@ $_datadir/ui/config
 EOC
     log "已写入桌面入口配置：$_target（仅 ${APP_ID}.main）"
     log "url 含网关密码，已带 control.accessPerm"
+
+    # fnOS 桌面图标真正落在 PostgreSQL appcenter 库的 app_service 表里，
+    # ui/config 只是安装期来源之一。旧版写进去的 .desktop / .vnc 行不会因为
+    # ui/config 被重写而消失 —— 实测桌面会一直多出一个「WorkBuddy 桌面」。
+    # 这里按本应用专属的 service_name 精确清理，不影响其它应用。
+    if have_cmd psql >/dev/null 2>&1 && have_cmd su >/dev/null 2>&1; then
+        _pruned=$(su - postgres -c "psql -d appcenter -tAc \"DELETE FROM app_service \
+WHERE service_name IN ('${APP_ID}.desktop','${APP_ID}.vnc')\"" 2>/dev/null | tr -dc '0-9')
+        [ -n "$_pruned" ] && [ "$_pruned" != "0" ] && \
+            log "已清理 app_service 中 ${_pruned} 条旧桌面入口（.desktop/.vnc）"
+    fi
     return 0
 }
 
